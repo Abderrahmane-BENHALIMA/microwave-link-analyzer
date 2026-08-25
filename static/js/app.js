@@ -8,16 +8,16 @@ let filteredData = [];
 let chartInstance = null;
 let congestionChartInstance = null;
 let currentPage = 1;
-const pageSize = 20;
+const pageSize = 24;
 
 const freqColorMap = {
-    '7':  { bg: '#4a90d9', label: '7 GHz', cls: 'seven' },
+    '7':  { bg: '#8f2d2d', label: '7 GHz', cls: 'seven' },
     '15': { bg: '#1a237e', label: '15 GHz', cls: 'dark' },
     '18': { bg: '#2e7d32', label: '18 GHz', cls: 'green' },
     '26': { bg: '#1e88e5', label: '26 GHz', cls: 'sky' },
     '38': { bg: '#9c27b0', label: '38 GHz', cls: 'purple' },
     '42': { bg: '#795548', label: '42 GHz', cls: 'brown' },
-    '81': { bg: '#f9a825', label: 'E-band (81 GHz)', cls: 'yellow' },
+    '81': { bg: '#f9a825', label: '70/80 GHz E-band', cls: 'yellow' },
 };
 const freqOrder = ['7', '15', '18', '26', '38', '42', '81'];
 
@@ -600,11 +600,18 @@ function renderPagination(totalPages) {
         paginationDiv.innerHTML = '';
         return;
     }
-    let html = '<button class="page-btn" data-page="prev" ' + (currentPage === 1 ? 'disabled' : '') + '>« Prev</button>';
-    for (let i = 1; i <= totalPages; i++) {
-        html += `<button class="page-btn ${i === currentPage ? 'active' : ''}" data-page="${i}">${i}</button>`;
+    let html = '<button class="page-btn" data-page="prev" ' + (currentPage === 1 ? 'disabled' : '') + '>Prev</button>';
+    const pages = new Set([1, totalPages]);
+    for (let page = currentPage - 1; page <= currentPage + 1; page++) {
+        if (page > 0 && page <= totalPages) pages.add(page);
     }
-    html += '<button class="page-btn" data-page="next" ' + (currentPage === totalPages ? 'disabled' : '') + '>Next »</button>';
+    let previousPage = 0;
+    [...pages].sort((a, b) => a - b).forEach(page => {
+        if (page - previousPage > 1) html += '<span class="page-gap">…</span>';
+        html += `<button class="page-btn ${page === currentPage ? 'active' : ''}" data-page="${page}">${page}</button>`;
+        previousPage = page;
+    });
+    html += '<button class="page-btn" data-page="next" ' + (currentPage === totalPages ? 'disabled' : '') + '>Next</button>';
     paginationDiv.innerHTML = html;
     paginationDiv.querySelectorAll('.page-btn').forEach(btn => {
         btn.addEventListener('click', function(e) {

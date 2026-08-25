@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>MW Link Analyzer — Djezzy</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
@@ -12,47 +15,53 @@
 <div class="app">
     <header class="header">
         <div class="header-left">
-            <div class="logo"><i class="fas fa-satellite-dish"></i></div>
-            <h1>MW <span>Link</span> Analyzer</h1>
+            <div class="logo" aria-hidden="true"><i class="fas fa-satellite-dish"></i></div>
+            <div class="brand-copy">
+                <p class="eyebrow">NETWORK INTELLIGENCE</p>
+                <h1>MW <span>Link</span> Analyzer</h1>
+            </div>
         </div>
         <div class="header-actions">
-            <button class="btn btn-outline btn-icon" onclick="toggleTheme()" title="Toggle theme">
+            <button class="btn btn-outline btn-icon" onclick="toggleTheme()" title="Toggle theme" aria-label="Toggle theme">
                 <i class="fas fa-moon" id="themeIcon"></i>
             </button>
             <button class="btn btn-primary" onclick="document.getElementById('fileInputMLR').click()">
                 <i class="fas fa-upload"></i> MLR CSV
             </button>
-            <input type="file" id="fileInputMLR" accept=".csv" />
+            <input type="file" id="fileInputMLR" accept=".csv" title="Choose MLR CSV file" aria-label="Choose MLR CSV file" />
             <button class="btn btn-primary" onclick="document.getElementById('fileInputCongestion').click()">
                 <i class="fas fa-upload"></i> Congestion XLSX
             </button>
-            <input type="file" id="fileInputCongestion" accept=".xlsx,.xls" />
-            <button class="btn btn-success" id="exportBtn" style="background:#2e7d32;color:#fff;">
+            <input type="file" id="fileInputCongestion" accept=".xlsx,.xls" title="Choose congestion Excel file" aria-label="Choose congestion Excel file" />
+            <button class="btn btn-success" id="exportBtn">
                 <i class="fas fa-file-excel"></i> Export Excel
             </button>
-            <div class="signature">
-                <strong>Abderrahmane BENHALIMA</strong><br>
-                <span class="sig-detail">BH &amp; Core Transport Planning Engineer</span><br>
-                <span class="sig-detail"><i class="fas fa-phone"></i> +213 770 90 01 29</span>
-                <span class="sig-detail"><i class="fas fa-envelope"></i> Abderrahmane.BENHALI@djezzy.dz</span>
-            </div>
         </div>
     </header>
+
+    <section class="intro-strip">
+        <div>
+            <p class="eyebrow">MICROWAVE PERFORMANCE DESK</p>
+            <h2>See the health of every link at a glance.</h2>
+            <p class="intro-copy">Import your MLR and congestion reports to compare radio paths, identify pressure points, and prepare a clean Excel export.</p>
+        </div>
+        <div class="system-status"><span class="status-dot"></span><span>Ready for analysis</span></div>
+    </section>
 
     <!-- Upload Zones -->
     <div class="upload-row">
         <div class="card upload-zone" id="uploadZoneMLR">
-            <i class="fas fa-file-csv"></i>
-            <p><strong id="mlrUploadLabel">Select MLR CSV</strong> or click to browse</p>
-            <p class="hint">Skips first 11 lines</p>
+            <div class="upload-icon"><i class="fas fa-file-csv"></i></div>
+            <div class="upload-copy"><p class="upload-kicker">01 / LINK INVENTORY</p><p><strong id="mlrUploadLabel">Select MLR CSV</strong> or click to browse</p><p class="hint">Skips first 11 lines automatically</p></div>
+            <i class="fas fa-arrow-up-right-from-square upload-arrow" aria-hidden="true"></i>
         </div>
         <div class="card upload-zone" id="uploadZoneCongestion">
-            <i class="fas fa-file-excel"></i>
-            <p><strong id="congestionUploadLabel">Select congestion file</strong> or click to browse</p>
-            <p class="hint">Supports .xlsx / .xls</p>
+            <div class="upload-icon"><i class="fas fa-file-excel"></i></div>
+            <div class="upload-copy"><p class="upload-kicker">02 / CAPACITY REPORT</p><p><strong id="congestionUploadLabel">Select congestion file</strong> or click to browse</p><p class="hint">Supports .xlsx and .xls files</p></div>
+            <i class="fas fa-arrow-up-right-from-square upload-arrow" aria-hidden="true"></i>
         </div>
     </div>
-    <div class="upload-required" id="uploadRequired">Select both files above to start the analysis.</div>
+    <div class="upload-required" id="uploadRequired"><i class="fas fa-circle-info"></i> Select both reports above to start the analysis.</div>
 
     <!-- Stats -->
     <div class="stats-row hidden" id="statsRow">
@@ -63,16 +72,17 @@
         <div class="stat-item"><div class="num" id="statCongested">0</div><div class="label">Congested (≥70%)</div></div>
     </div>
 
+    <div class="insights-grid">
     <!-- Frequency Chart -->
     <div class="card hidden" id="chartCard">
-        <div class="card-title"><i class="fas fa-chart-bar"></i> Frequency Distribution</div>
+        <div class="card-title"><div><p class="eyebrow">SPECTRUM MIX</p><span><i class="fas fa-chart-bar"></i> Frequency distribution</span></div><span class="chart-note">Band allocation</span></div>
         <div class="chart-wrap"><canvas id="freqChart"></canvas></div>
         <div class="freq-legend" id="freqLegend"></div>
     </div>
 
     <!-- Congestion Statistics -->
     <div class="card hidden" id="congestionCard">
-        <div class="card-title"><i class="fas fa-exclamation-triangle"></i> Congestion Summary</div>
+        <div class="card-title"><div><p class="eyebrow">CAPACITY PRESSURE</p><span><i class="fas fa-exclamation-triangle"></i> Congestion summary</span></div><span class="chart-note">Utilization bands</span></div>
         <div class="stats-row" id="congestionStats">
             <div class="stat-item"><div class="num" id="cong00">0</div><div class="label">00%-70%</div></div>
             <div class="stat-item"><div class="num" id="cong70">0</div><div class="label">70%-80%</div></div>
@@ -80,32 +90,34 @@
             <div class="stat-item"><div class="num" id="cong90">0</div><div class="label">90%-100%</div></div>
             <div class="stat-item"><div class="num" id="congTotal">0</div><div class="label">Total Congested</div></div>
         </div>
-        <div class="chart-wrap" style="height:200px;"><canvas id="congestionChart"></canvas></div>
+        <div class="chart-wrap chart-wrap-short"><canvas id="congestionChart"></canvas></div>
+    </div>
     </div>
 
     <!-- Controls -->
     <div class="hidden" id="controlsWrap">
+        <div class="controls-heading"><div><p class="eyebrow">LINK EXPLORER</p><h2>Inspect network paths</h2></div><span class="controls-hint"><i class="fas fa-sliders"></i> Refine the view</span></div>
         <div class="search-bar">
             <div class="input-wrap">
                 <i class="fas fa-search"></i>
                 <input type="text" id="searchInput" placeholder="Search by Link Name, Site Code, or NE Name..." />
             </div>
             <div class="filter-group">
-                <select id="wilayaFilter"><option value="">All Wilayas</option></select>
-                <select id="freqFilter"><option value="">All Frequencies</option></select>
-                <select id="typeFilter">
+                <select id="wilayaFilter" title="Filter by Wilaya" aria-label="Filter by Wilaya"><option value="">All Wilayas</option></select>
+                <select id="freqFilter" title="Filter by frequency" aria-label="Filter by frequency"><option value="">All Frequencies</option></select>
+                <select id="typeFilter" title="Filter by link type" aria-label="Filter by link type">
                     <option value="">All Types</option>
                     <option value="PLA">PLA</option>
                     <option value="Port">Port</option>
                 </select>
-                <select id="congestionFilter">
+                <select id="congestionFilter" title="Filter by congestion" aria-label="Filter by congestion">
                     <option value="">All Congestion</option>
                     <option value="[00%-70%]">00%-70%</option>
                     <option value="[70%-80%]">70%-80%</option>
                     <option value="[80%-90%]">80%-90%</option>
                     <option value="[90%-100%]">90%-100%</option>
                 </select>
-                <select id="sortSelect">
+                <select id="sortSelect" title="Sort links" aria-label="Sort links">
                     <option value="bwUtil-desc">BW Utilization (High→Low)</option>
                     <option value="bwUtil-asc">BW Utilization (Low→High)</option>
                     <option value="drop-desc">Drop (High→Low)</option>
@@ -114,7 +126,7 @@
                     <option value="name-desc">Link Name (Z→A)</option>
                     <option value="rang">Rang(%)</option>
                 </select>
-                <button class="clear-btn" id="clearBtn"><i class="fas fa-times"></i> Clear</button>
+                <button class="clear-btn" id="clearBtn" title="Clear all filters"><i class="fas fa-rotate-left"></i> Reset</button>
             </div>
         </div>
         <div class="filter-pills" id="filterPills"></div>
@@ -122,9 +134,9 @@
 
     <!-- Link Cards -->
     <div class="card hidden" id="cardContainer">
-        <div class="flex" style="justify-content:space-between;margin-bottom:12px;">
-            <span class="card-title" style="margin:0;"><i class="fas fa-link"></i> Links <span id="resultCount" class="text-muted" style="font-weight:400;margin-left:6px;"></span></span>
-            <span class="text-muted" style="font-size:13px;"><i class="fas fa-arrow-up"></i> freq mismatch highlighted</span>
+        <div class="results-heading">
+            <span class="card-title"><div><p class="eyebrow">LIVE RESULTS</p><span><i class="fas fa-link"></i> Link inventory <span id="resultCount" class="text-muted result-count"></span></span></div></span>
+            <span class="text-muted"><i class="fas fa-triangle-exclamation"></i> Frequency mismatches highlighted</span>
         </div>
         <div class="card-grid" id="cardGrid"></div>
         <div id="pagination" class="pagination-controls"></div>
