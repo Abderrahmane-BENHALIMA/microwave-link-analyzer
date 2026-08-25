@@ -28,9 +28,41 @@ A Flask web application for analyzing Huawei Microwave Link Report CSV files and
 
 ## Installation
 
+Create and activate a virtual environment before installing the dependencies.
+
+### Windows PowerShell
+
 ```bash
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 python app.py
+```
+
+If PowerShell blocks script execution, activate the environment from Command Prompt instead:
+
+### Windows Command Prompt
+
+```bat
+python -m venv .venv
+.venv\Scripts\activate.bat
+pip install -r requirements.txt
+python app.py
+```
+
+### macOS/Linux
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python app.py
+```
+
+When the environment is active, your terminal prompt should include `(.venv)`. To leave it, run:
+
+```bash
+deactivate
 ```
 
 Open `http://localhost:5000` in your browser.
