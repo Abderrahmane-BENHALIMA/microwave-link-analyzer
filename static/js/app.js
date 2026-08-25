@@ -1,0 +1,744 @@
+// ============================================================
+//  GLOBALS
+// ============================================================
+let allData = [];
+let congestionData = {};
+let mergedData = [];
+let filteredData = [];
+let chartInstance = null;
+let congestionChartInstance = null;
+let currentPage = 1;
+const pageSize = 20;
+
+const freqColorMap = {
+    '7':  { bg: '#4a90d9', label: '7 GHz', cls: 'seven' },
+    '15': { bg: '#1a237e', label: '15 GHz', cls: 'dark' },
+    '18': { bg: '#2e7d32', label: '18 GHz', cls: 'green' },
+    '26': { bg: '#1e88e5', label: '26 GHz', cls: 'sky' },
+    '38': { bg: '#9c27b0', label: '38 GHz', cls: 'purple' },
+    '42': { bg: '#795548', label: '42 GHz', cls: 'brown' },
+    '81': { bg: '#f9a825', label: 'E-band (81 GHz)', cls: 'yellow' },
+};
+const freqOrder = ['7', '15', '18', '26', '38', '42', '81'];
+
+// ============================================================
+//  DOM REFS
+// ============================================================
+const $ = id => document.getElementById(id);
+const fileInputMLR = $('fileInputMLR');
+const fileInputCongestion = $('fileInputCongestion');
+const uploadZoneMLR = $('uploadZoneMLR');
+const uploadZoneCongestion = $('uploadZoneCongestion');
+const statsRow = $('statsRow');
+const chartCard = $('chartCard');
+const congestionCard = $('congestionCard');
+const controlsWrap = $('controlsWrap');
+const cardContainer = $('cardContainer');
+const searchInput = $('searchInput');
+const wilayaFilter = $('wilayaFilter');
+const freqFilter = $('freqFilter');
+const typeFilter = $('typeFilter');
+const congestionFilter = $('congestionFilter');
+const sortSelect = $('sortSelect');
+const clearBtn = $('clearBtn');
+const exportBtn = $('exportBtn');
+const cardGrid = $('cardGrid');
+const cardEmpty = $('cardEmpty');
+const resultCount = $('resultCount');
+const toast = $('toast');
+const themeIcon = $('themeIcon');
+const paginationDiv = $('pagination');
+const cong00 = $('cong00');
+const cong70 = $('cong70');
+const cong80 = $('cong80');
+const cong90 = $('cong90');
+const congTotal = $('congTotal');
+const statLinks = $('statLinks');
+const statFreqs = $('statFreqs');
+const statPLA = $('statPLA');
+const statPorts = $('statPorts');
+const statCongested = $('statCongested');
+
+// ============================================================
+//  THEME
+// ============================================================
+function getTheme() { return document.documentElement.getAttribute('data-theme') || 'light'; }
+function setTheme(t) {
+    document.documentElement.setAttribute('data-theme', t);
+    localStorage.setItem('mw-theme', t);
+    themeIcon.className = t === 'dark' ? 'fas fa-sun' : 'fas fa-moon';
+    if (chartInstance) updateChartColors();
+    if (congestionChartInstance) updateCongestionChartColors();
+}
+function toggleTheme() { setTheme(getTheme() === 'light' ? 'dark' : 'light'); }
+const saved = localStorage.getItem('mw-theme');
+if (saved) setTheme(saved);
+else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) setTheme('dark');
+else setTheme('light');
+
+// ============================================================
+//  TOAST
+// ============================================================
+let toastTimer = null;
+function showToast(msg, type='info') {
+    toast.textContent = msg;
+    toast.className = 'toast ' + type + ' show';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 3800);
+}
+
+// ============================================================
+// ============================================================
+//  UPLOAD
+// ============================================================
+function uploadMLR(file) {
+    const formData = new FormData();
+    formData.append('file', file);
+    fetch('/upload', { method: 'POST', body: formData })
+        .then(r => r.json())
+        .then(data => {
+            if (data.error) { showToast('MLR upload error: '+data.error, 'error'); return; }
+            allData = data;
+            mergeAndRender();
+            showToast('Loaded '+data.length+' links from MLR CSV', 'success');
+            $('mlrUploadLabel').textContent = 'MLR loaded — ' + data.length + ' links';
+        })
+        .catch(e => showToast('MLR upload failed: '+e, 'error'));
+}
+
+function uploadCongestion(file) {
+    const formData = new FormData();
+    formData.append('file', file);
+    fetch('/upload_congestion', { method: 'POST', body: formData })
+        .then(r => r.json())
+        .then(data => {
+            if (data.error) { showToast('Congestion upload error: '+data.error, 'error'); return; }
+            congestionData = data;
+            mergeAndRender();
+            showToast('Loaded congestion data for '+data.links.length+' links', 'success');
+            $('congestionUploadLabel').textContent = 'Congestion loaded — ' + data.links.length + ' links';
+        })
+        .catch(e => showToast('Congestion upload failed: '+e, 'error'));
+}
+
+// ============================================================
+//  MERGE & RENDER
+// ============================================================
+function mergeAndRender() {
+    if (!allData.length || !congestionData.links) {
+        $('uploadRequired').textContent = allData.length
+            ? 'Now select the congestion file to start the analysis.'
+            : 'Select both files above to start the analysis.';
+        return;
+    }
+
+    const congMap = {};
+    congestionData.links.forEach(c => { congMap[c.linkName] = c; });
+    mergedData = allData.map(link => ({ ...link, congestion: congMap[link.linkName] || null }));
+    $('uploadRequired').textContent = 'Both files loaded. Analysis ready.';
+    renderAll();
+}
+
+function renderAll() {
+    // Populate wilaya filter dropdown from congestion data
+    populateWilayaFilter();
+    // Show stats and charts with all data
+    renderStats(mergedData);
+    renderChart(mergedData);
+    renderCongestionStats(mergedData);
+    // Then apply filters (which will update everything including stats/charts)
+    applyFiltersAndRender();
+    controlsWrap.classList.remove('hidden');
+    cardContainer.classList.remove('hidden');
+    chartCard.classList.remove('hidden');
+    congestionCard.classList.remove('hidden');
+    statsRow.classList.remove('hidden');
+}
+
+function populateWilayaFilter() {
+    const wilayas = new Set();
+    mergedData.forEach(l => {
+        if (l.congestion && l.congestion.wilaya) {
+            wilayas.add(l.congestion.wilaya);
+        }
+    });
+    const currentVal = wilayaFilter.value;
+    wilayaFilter.innerHTML = '<option value="">All Wilayas</option>';
+    const sorted = Array.from(wilayas).sort();
+    sorted.forEach(w => {
+        const opt = document.createElement('option');
+        opt.value = w;
+        opt.textContent = w;
+        if (w === currentVal) opt.selected = true;
+        wilayaFilter.appendChild(opt);
+    });
+}
+
+function renderStats(links) {
+    const total = links.length;
+    const freqSet = new Set();
+    let pla=0, port=0, congested=0;
+    links.forEach(l => {
+        if (l.freqKey) freqSet.add(l.freqKey);
+        if (l.type === 'PLA') pla++; else port++;
+        if (l.congestion && parseFloat(l.congestion.bwUtil) >= 70) congested++;
+    });
+    statLinks.textContent = total;
+    statFreqs.textContent = freqSet.size;
+    statPLA.textContent = pla;
+    statPorts.textContent = port;
+    statCongested.textContent = congested;
+}
+
+function renderChart(links) {
+    const counts = {};
+    freqOrder.forEach(k => counts[k] = 0);
+    links.forEach(l => { if (l.freqKey && counts[l.freqKey] !== undefined) counts[l.freqKey]++; });
+    const labels=[], data=[], bgColors=[], borderColors=[];
+    freqOrder.forEach(k => {
+        if (counts[k] > 0) {
+            const info = freqColorMap[k];
+            labels.push(info.label);
+            data.push(counts[k]);
+            bgColors.push(info.bg);
+            borderColors.push(info.bg);
+        }
+    });
+    if (data.length === 0) {
+        labels.push('No data'); data.push(0); bgColors.push('#ccc'); borderColors.push('#ccc');
+    }
+    const ctx = document.getElementById('freqChart').getContext('2d');
+    if (chartInstance) { chartInstance.destroy(); chartInstance = null; }
+    const isDark = getTheme() === 'dark';
+    const gridColor = isDark ? '#2e2e44' : '#e8ecf4';
+    const textColor = isDark ? '#a8a8b8' : '#6b6b7a';
+    chartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: labels,
+            datasets: [{
+                label: 'Links',
+                data: data,
+                backgroundColor: bgColors,
+                borderColor: borderColors,
+                borderWidth: 0,
+                borderRadius: 4,
+                barPercentage: 0.65,
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    backgroundColor: isDark ? '#1e1e2a' : '#fff',
+                    titleColor: isDark ? '#ececf0' : '#0d0d0d',
+                    bodyColor: isDark ? '#a8a8b8' : '#3d3d4a',
+                    borderColor: isDark ? '#33334a' : '#e2e6ee',
+                    borderWidth: 1,
+                    cornerRadius: 10,
+                    padding: 12,
+                    callbacks: { label: ctx => ctx.parsed.y + ' links' }
+                }
+            },
+            scales: {
+                y: { beginAtZero: true, grid: { color: gridColor, drawBorder: false }, ticks: { color: textColor, font: { size: 12 } } },
+                x: { grid: { display: false }, ticks: { color: textColor, font: { size: 12 } } }
+            },
+            animation: { duration: 600 },
+        }
+    });
+    const legendEl = $('freqLegend');
+    legendEl.innerHTML = '';
+    freqOrder.forEach(k => {
+        if (counts[k] > 0) {
+            const info = freqColorMap[k];
+            const span = document.createElement('span');
+            span.innerHTML = `<span class="dot" style="background:${info.bg}"></span><span class="label">${info.label} (${counts[k]})</span>`;
+            legendEl.appendChild(span);
+        }
+    });
+}
+
+function updateChartColors() {
+    if (!chartInstance) return;
+    const isDark = getTheme() === 'dark';
+    const gridColor = isDark ? '#2e2e44' : '#e8ecf4';
+    const textColor = isDark ? '#a8a8b8' : '#6b6b7a';
+    chartInstance.options.scales.y.grid.color = gridColor;
+    chartInstance.options.scales.y.ticks.color = textColor;
+    chartInstance.options.scales.x.ticks.color = textColor;
+    chartInstance.options.plugins.tooltip.backgroundColor = isDark ? '#1e1e2a' : '#fff';
+    chartInstance.options.plugins.tooltip.titleColor = isDark ? '#ececf0' : '#0d0d0d';
+    chartInstance.options.plugins.tooltip.bodyColor = isDark ? '#a8a8b8' : '#3d3d4a';
+    chartInstance.options.plugins.tooltip.borderColor = isDark ? '#33334a' : '#e2e6ee';
+    chartInstance.update();
+}
+
+function renderCongestionStats(links) {
+    let c00 = 0, c70 = 0, c80 = 0, c90 = 0;
+    links.forEach(l => {
+        if (l.congestion) {
+            const util = parseFloat(l.congestion.bwUtil);
+            if (!isNaN(util) && util >= 0) {
+                if (util >= 90) c90++;
+                else if (util >= 80) c80++;
+                else if (util >= 70) c70++;
+                else c00++;
+            }
+        }
+    });
+    const totalCongested = c70 + c80 + c90;
+    cong00.textContent = c00;
+    cong70.textContent = c70;
+    cong80.textContent = c80;
+    cong90.textContent = c90;
+    congTotal.textContent = totalCongested;
+
+    // Update chart - show all 4 ranges
+    const ctx = document.getElementById('congestionChart').getContext('2d');
+    if (congestionChartInstance) { congestionChartInstance.destroy(); congestionChartInstance = null; }
+    const isDark = getTheme() === 'dark';
+    const gridColor = isDark ? '#2e2e44' : '#e8ecf4';
+    const textColor = isDark ? '#a8a8b8' : '#6b6b7a';
+    congestionChartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: ['00%-70%', '70%-80%', '80%-90%', '90%-100%'],
+            datasets: [{
+                label: 'Links',
+                data: [c00, c70, c80, c90],
+                backgroundColor: ['#4caf50', '#ff9800', '#f44336', '#b71c1c'],
+                borderRadius: 4,
+                barPercentage: 0.6,
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    backgroundColor: isDark ? '#1e1e2a' : '#fff',
+                    titleColor: isDark ? '#ececf0' : '#0d0d0d',
+                    bodyColor: isDark ? '#a8a8b8' : '#3d3d4a',
+                    borderColor: isDark ? '#33334a' : '#e2e6ee',
+                    borderWidth: 1,
+                    cornerRadius: 10,
+                    padding: 12,
+                    callbacks: { label: ctx => ctx.parsed.y + ' links' }
+                }
+            },
+            scales: {
+                y: { beginAtZero: true, grid: { color: gridColor, drawBorder: false }, ticks: { color: textColor, font: { size: 12 } } },
+                x: { grid: { display: false }, ticks: { color: textColor, font: { size: 12 } } }
+            },
+            animation: { duration: 600 },
+        }
+    });
+}
+
+function updateCongestionChartColors() {
+    if (!congestionChartInstance) return;
+    const isDark = getTheme() === 'dark';
+    const gridColor = isDark ? '#2e2e44' : '#e8ecf4';
+    const textColor = isDark ? '#a8a8b8' : '#6b6b7a';
+    congestionChartInstance.options.scales.y.grid.color = gridColor;
+    congestionChartInstance.options.scales.y.ticks.color = textColor;
+    congestionChartInstance.options.scales.x.ticks.color = textColor;
+    congestionChartInstance.options.plugins.tooltip.backgroundColor = isDark ? '#1e1e2a' : '#fff';
+    congestionChartInstance.options.plugins.tooltip.titleColor = isDark ? '#ececf0' : '#0d0d0d';
+    congestionChartInstance.options.plugins.tooltip.bodyColor = isDark ? '#a8a8b8' : '#3d3d4a';
+    congestionChartInstance.options.plugins.tooltip.borderColor = isDark ? '#33334a' : '#e2e6ee';
+    congestionChartInstance.update();
+}
+
+// ============================================================
+//  FILTER AND SORT AND PAGINATE
+// ============================================================
+function applyFiltersAndRender() {
+    const search = searchInput.value.trim().toLowerCase();
+    const wilayaVal = wilayaFilter.value;
+    const freqVal = freqFilter.value;
+    const typeVal = typeFilter.value;
+    const congVal = congestionFilter.value;
+    const sortVal = sortSelect.value;
+
+    let filtered = mergedData;
+    // Apply search
+    if (search) {
+        filtered = filtered.filter(l =>
+            l.linkName.toLowerCase().includes(search) ||
+            l.srcNE.toLowerCase().includes(search) ||
+            l.sinkNE.toLowerCase().includes(search)
+        );
+    }
+    // Apply wilaya filter
+    if (wilayaVal) {
+        filtered = filtered.filter(l => l.congestion && l.congestion.wilaya === wilayaVal);
+    }
+    // Apply frequency filter
+    if (freqVal) filtered = filtered.filter(l => l.freqKey === freqVal);
+    // Apply type filter
+    if (typeVal) filtered = filtered.filter(l => l.type === typeVal);
+    // Apply congestion filter
+    if (congVal) {
+        filtered = filtered.filter(l => l.congestion && l.congestion.rang === congVal);
+    }
+
+    // Apply sorting
+    switch (sortVal) {
+        case 'bwUtil-desc':
+            filtered.sort((a, b) => (b.congestion ? parseFloat(b.congestion.bwUtil) : -1) - (a.congestion ? parseFloat(a.congestion.bwUtil) : -1));
+            break;
+        case 'bwUtil-asc':
+            filtered.sort((a, b) => (a.congestion ? parseFloat(a.congestion.bwUtil) : -1) - (b.congestion ? parseFloat(b.congestion.bwUtil) : -1));
+            break;
+        case 'drop-desc':
+            filtered.sort((a, b) => (b.congestion ? parseFloat(b.congestion.drop) : -1) - (a.congestion ? parseFloat(a.congestion.drop) : -1));
+            break;
+        case 'drop-asc':
+            filtered.sort((a, b) => (a.congestion ? parseFloat(a.congestion.drop) : -1) - (b.congestion ? parseFloat(b.congestion.drop) : -1));
+            break;
+        case 'name-asc':
+            filtered.sort((a, b) => a.linkName.localeCompare(b.linkName));
+            break;
+        case 'name-desc':
+            filtered.sort((a, b) => b.linkName.localeCompare(a.linkName));
+            break;
+        case 'rang':
+            // Sort by the rang string (e.g., [00%-70%] < [70%-80%] < [80%-90%] < [90%-100%])
+            const rangOrder = {'[00%-70%]': 0, '[70%-80%]': 1, '[80%-90%]': 2, '[90%-100%]': 3};
+            filtered.sort((a, b) => {
+                const aRang = a.congestion ? a.congestion.rang : '';
+                const bRang = b.congestion ? b.congestion.rang : '';
+                return (rangOrder[aRang] || -1) - (rangOrder[bRang] || -1);
+            });
+            break;
+        default:
+            break;
+    }
+
+    filteredData = filtered;
+
+    // Update stats, charts, and cards with filtered data
+    renderStats(filtered);
+    renderChart(filtered);
+    renderCongestionStats(filtered);
+
+    // Update filter pills and dropdowns (only show relevant ones)
+    updateFilterUI();
+
+    // Paginate
+    const totalPages = Math.ceil(filtered.length / pageSize);
+    if (currentPage > totalPages) currentPage = totalPages || 1;
+    const start = (currentPage - 1) * pageSize;
+    const end = start + pageSize;
+    const pageItems = filtered.slice(start, end);
+
+    renderCards(pageItems, filtered.length);
+    renderPagination(totalPages);
+}
+
+function updateFilterUI() {
+    // Update filter pills for type (still useful)
+    const pills = $('filterPills');
+    pills.innerHTML = '';
+    const types = [...new Set(mergedData.map(l => l.type))];
+    const currentType = typeFilter.value;
+    types.forEach(t => {
+        const pill = document.createElement('span');
+        pill.className = 'pill' + (currentType === t ? ' active' : '');
+        pill.textContent = t + ' (' + mergedData.filter(l => l.type === t).length + ')';
+        pill.dataset.type = t;
+        pill.onclick = () => { typeFilter.value = typeFilter.value === t ? '' : t; currentPage = 1; applyFiltersAndRender(); };
+        pills.appendChild(pill);
+    });
+
+    // Update frequency dropdown
+    const currentFreqVal = freqFilter.value;
+    const freqOpts = [...new Set(mergedData.map(l => l.freqKey).filter(Boolean))];
+    freqFilter.innerHTML = '<option value="">All Frequencies</option>';
+    freqOrder.forEach(k => {
+        if (freqOpts.includes(k)) {
+            const info = freqColorMap[k];
+            freqFilter.innerHTML += `<option value="${k}" ${k===currentFreqVal?'selected':''}>${info.label}</option>`;
+        }
+    });
+
+    // Wilaya dropdown is already populated, no need to update options
+}
+
+// Helper to determine High/Low based on frequency comparison
+function getHighLowInfo(srcFreqMHz, skFreqMHz) {
+    const srcNum = parseFloat(srcFreqMHz);
+    const skNum = parseFloat(skFreqMHz);
+    let srcIsHigh = false, skIsHigh = false;
+    let highLabel = '—', lowLabel = '—';
+    if (!isNaN(srcNum) && !isNaN(skNum) && srcNum !== skNum) {
+        if (srcNum > skNum) {
+            srcIsHigh = true;
+            skIsHigh = false;
+            highLabel = 'Source';
+            lowLabel = 'Sink';
+        } else {
+            srcIsHigh = false;
+            skIsHigh = true;
+            highLabel = 'Sink';
+            lowLabel = 'Source';
+        }
+    }
+    return { srcIsHigh, skIsHigh, highLabel, lowLabel };
+}
+
+function isStationAvailable(station) {
+    return station && !['—', '-', '/', 'none', 'null', 'n/a'].includes(String(station).trim().toLowerCase());
+}
+
+function renderCards(items, totalCount) {
+    const grid = cardGrid;
+    grid.innerHTML = '';
+    if (items.length === 0) {
+        cardEmpty.classList.remove('hidden');
+        resultCount.textContent = '0 results';
+        cardContainer.classList.remove('hidden');
+        return;
+    }
+    cardEmpty.classList.add('hidden');
+    resultCount.textContent = totalCount + ' results (page ' + currentPage + '/' + Math.ceil(totalCount/pageSize) + ')';
+
+    items.forEach(l => {
+        const freqInfo = getFreqDisplay(l.freqKey);
+        const freqBadge = `<span class="freq-badge ${freqInfo.cls}">${freqInfo.label}</span>`;
+        const mismatchBadge = l.freqMismatch ? ' <span class="mismatch-icon" title="Freq mismatch!">⚠</span>' : '';
+        const levelStr = l.level !== null ? l.level.toFixed(1) + ' Mbit/s' : l.levelRaw;
+        const typeBadgeClass = l.type === 'PLA' ? 'pla' : 'port';
+        const radioStr = l.srcRadio && l.srcRadio.mod ? `${l.srcRadio.e1||''}E1, ${l.srcRadio.bw||''}MHz, ${l.srcRadio.mod}` : '—';
+        const txStr = l.srcTx !== null ? l.srcTx.toFixed(1) + ' dBm' : '—';
+        const rxStr = l.srcRx !== null ? l.srcRx.toFixed(1) + ' dBm' : '—';
+
+        // Additional fields
+        const srcEquip = l.srcEquip || '—';
+        const skEquip = l.skEquip || '—';
+        const srcStation = l.srcStation || '—';
+        const skStation = l.skStation || '—';
+        const srcFreqMHz = l.srcFreqMHz || '—';
+        const skFreqMHz = l.skFreqMHz || '—';
+        const srcXPIC = l.srcXPICPolarization || '—';
+        const skXPIC = l.skXPICPolarization || '—';
+
+        // Determine High/Low based on frequencies
+        const highLow = getHighLowInfo(srcFreqMHz, skFreqMHz);
+        const srcIsHigh = highLow.srcIsHigh;
+        const skIsHigh = highLow.skIsHigh;
+
+        // Build station display with High/Low indicator
+        const srcStationText = isStationAvailable(srcStation)
+            ? srcStation
+            : (srcIsHigh ? 'TX high' : (skIsHigh ? 'TX low' : srcStation));
+        const skStationText = isStationAvailable(skStation)
+            ? skStation
+            : (skIsHigh ? 'TX high' : (srcIsHigh ? 'TX low' : skStation));
+        const srcStationDisplay = srcIsHigh ?
+            `<span class="station-high">${srcStationText}</span>` :
+            (skIsHigh ? `<span class="station-low">${srcStationText}</span>` : srcStationText);
+        const skStationDisplay = skIsHigh ?
+            `<span class="station-high">${skStationText}</span>` :
+            (srcIsHigh ? `<span class="station-low">${skStationText}</span>` : skStationText);
+
+        // Congestion info
+        let congestionHtml = '';
+        if (l.congestion) {
+            const util = parseFloat(l.congestion.bwUtil);
+            const utilClass = util >= 90 ? 'util-high' : (util >= 80 ? 'util-mid' : 'util-low');
+            congestionHtml = `
+                <span><i class="fas fa-arrow-up"></i> ${l.congestion.bwUtil}%</span>
+                <span><i class="fas fa-tachometer-alt"></i> ${l.congestion.bwKbps} kbps</span>
+                <span><i class="fas fa-exclamation-circle"></i> ${l.congestion.drop}%</span>
+                <span class="${utilClass}">${l.congestion.rang}</span>
+            `;
+        }
+
+        const card = document.createElement('div');
+        card.className = 'link-card';
+        card.innerHTML = `
+            <div class="card-header">
+                <span class="link-name">${l.linkName} ${mismatchBadge}</span>
+                ${freqBadge}
+            </div>
+            <div class="card-body">
+                <div class="field"><span class="label">Source NE</span><span class="value">${l.srcNE}</span></div>
+                <div class="field"><span class="label">Sink NE</span><span class="value">${l.sinkNE}</span></div>
+                <div class="field"><span class="label">Source Board</span><span class="value">${l.srcBoard}</span></div>
+                <div class="field"><span class="label">Sink Board</span><span class="value">${l.sinkBoard}</span></div>
+                <div class="field"><span class="label">Level</span><span class="value">${levelStr}</span></div>
+                <div class="field"><span class="label">Tx / Rx</span><span class="value">${txStr} / ${rxStr}</span></div>
+                <div class="field"><span class="label">Src Equip</span><span class="value">${srcEquip}</span></div>
+                <div class="field"><span class="label">Sink Equip</span><span class="value">${skEquip}</span></div>
+                <div class="field"><span class="label">Src Station</span><span class="value">${srcStationDisplay}</span></div>
+                <div class="field"><span class="label">Sink Station</span><span class="value">${skStationDisplay}</span></div>
+                <div class="field"><span class="label">Src Freq (MHz)</span><span class="value">${srcFreqMHz}</span></div>
+                <div class="field"><span class="label">Sink Freq (MHz)</span><span class="value">${skFreqMHz}</span></div>
+                <div class="field"><span class="label">Src XPIC</span><span class="value">${srcXPIC}</span></div>
+                <div class="field"><span class="label">Sink XPIC</span><span class="value">${skXPIC}</span></div>
+            </div>
+            <div class="card-footer">
+                <span class="type-badge ${typeBadgeClass}"><i class="fas ${l.type === 'PLA' ? 'fa-link' : 'fa-plug'}"></i> ${l.type}</span>
+                <span class="pla-id"><i class="fas fa-hashtag"></i> ${l.plaId}</span>
+                <span class="radio-mode"><i class="fas fa-wave-square"></i> ${radioStr}</span>
+                ${l.congestion ? `<div class="congestion-info">${congestionHtml}</div>` : ''}
+            </div>
+        `;
+        grid.appendChild(card);
+    });
+    cardContainer.classList.remove('hidden');
+}
+
+function renderPagination(totalPages) {
+    if (totalPages <= 1) {
+        paginationDiv.innerHTML = '';
+        return;
+    }
+    let html = '<button class="page-btn" data-page="prev" ' + (currentPage === 1 ? 'disabled' : '') + '>« Prev</button>';
+    for (let i = 1; i <= totalPages; i++) {
+        html += `<button class="page-btn ${i === currentPage ? 'active' : ''}" data-page="${i}">${i}</button>`;
+    }
+    html += '<button class="page-btn" data-page="next" ' + (currentPage === totalPages ? 'disabled' : '') + '>Next »</button>';
+    paginationDiv.innerHTML = html;
+    paginationDiv.querySelectorAll('.page-btn').forEach(btn => {
+        btn.addEventListener('click', function(e) {
+            const page = this.dataset.page;
+            if (page === 'prev' && currentPage > 1) { currentPage--; applyFiltersAndRender(); }
+            else if (page === 'next' && currentPage < totalPages) { currentPage++; applyFiltersAndRender(); }
+            else if (!isNaN(page)) { currentPage = parseInt(page); applyFiltersAndRender(); }
+        });
+    });
+}
+
+function getFreqDisplay(val) {
+    if (!val) return { label: '—', cls: 'unknown' };
+    const key = String(val);
+    if (freqColorMap[key]) {
+        const info = freqColorMap[key];
+        return { label: info.label, cls: info.cls };
+    }
+    return { label: String(val), cls: 'unknown' };
+}
+
+// ============================================================
+//  EXPORT
+// ============================================================
+function exportData() {
+    if (!mergedData || mergedData.length === 0) {
+        showToast('No data to export. Please load MLR and congestion data first.', 'error');
+        return;
+    }
+
+    // Prepare data for export
+    const payload = {
+        links: mergedData,
+        summary: congestionData.summary || {}
+    };
+
+    // Show loading indicator
+    exportBtn.disabled = true;
+    exportBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Exporting...';
+
+    fetch('/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    })
+    .then(response => {
+        if (!response.ok) {
+            return response.json().then(err => { throw new Error(err.error || 'Export failed'); });
+        }
+        return response.blob();
+    })
+    .then(blob => {
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'microwave_links_export.xlsx';
+        document.body.appendChild(a);
+        a.click();
+        window.URL.revokeObjectURL(url);
+        a.remove();
+        showToast('Export successful!', 'success');
+    })
+    .catch(err => {
+        showToast('Export error: ' + err.message, 'error');
+    })
+    .finally(() => {
+        exportBtn.disabled = false;
+        exportBtn.innerHTML = '<i class="fas fa-file-excel"></i> Export Excel';
+    });
+}
+
+// ============================================================
+//  EVENTS
+// ============================================================
+fileInputMLR.addEventListener('change', function(e) {
+    const file = this.files[0];
+    if (!file) return;
+    uploadMLR(file);
+    this.value = '';
+});
+
+fileInputCongestion.addEventListener('change', function(e) {
+    const file = this.files[0];
+    if (!file) return;
+    uploadCongestion(file);
+    this.value = '';
+});
+
+exportBtn.addEventListener('click', exportData);
+
+uploadZoneMLR.addEventListener('click', () => fileInputMLR.click());
+uploadZoneMLR.addEventListener('dragover', e => { e.preventDefault(); uploadZoneMLR.style.borderColor = 'var(--accent)'; });
+uploadZoneMLR.addEventListener('dragleave', () => { uploadZoneMLR.style.borderColor = ''; });
+uploadZoneMLR.addEventListener('drop', e => {
+    e.preventDefault();
+    uploadZoneMLR.style.borderColor = '';
+    const file = e.dataTransfer.files[0];
+    if (file && file.name.endsWith('.csv')) uploadMLR(file);
+    else showToast('Please drop a CSV file', 'error');
+});
+
+uploadZoneCongestion.addEventListener('click', () => fileInputCongestion.click());
+uploadZoneCongestion.addEventListener('dragover', e => { e.preventDefault(); uploadZoneCongestion.style.borderColor = 'var(--accent)'; });
+uploadZoneCongestion.addEventListener('dragleave', () => { uploadZoneCongestion.style.borderColor = ''; });
+uploadZoneCongestion.addEventListener('drop', e => {
+    e.preventDefault();
+    uploadZoneCongestion.style.borderColor = '';
+    const file = e.dataTransfer.files[0];
+    if (file && (file.name.endsWith('.xlsx') || file.name.endsWith('.xls'))) uploadCongestion(file);
+    else showToast('Please drop an Excel file (.xlsx/.xls)', 'error');
+});
+
+searchInput.addEventListener('input', () => { currentPage = 1; applyFiltersAndRender(); });
+wilayaFilter.addEventListener('change', () => { currentPage = 1; applyFiltersAndRender(); });
+freqFilter.addEventListener('change', () => { currentPage = 1; applyFiltersAndRender(); });
+typeFilter.addEventListener('change', () => { currentPage = 1; applyFiltersAndRender(); });
+congestionFilter.addEventListener('change', () => { currentPage = 1; applyFiltersAndRender(); });
+sortSelect.addEventListener('change', () => { currentPage = 1; applyFiltersAndRender(); });
+clearBtn.addEventListener('click', () => {
+    searchInput.value = '';
+    wilayaFilter.value = '';
+    freqFilter.value = '';
+    typeFilter.value = '';
+    congestionFilter.value = '';
+    sortSelect.value = 'bwUtil-desc';
+    currentPage = 1;
+    applyFiltersAndRender();
+});
+
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+    if (!localStorage.getItem('mw-theme')) {
+        setTheme(e.matches ? 'dark' : 'light');
+        if (chartInstance) updateChartColors();
+        if (congestionChartInstance) updateCongestionChartColors();
+    }
+});
+
