@@ -94,6 +94,29 @@
     </div>
     </div>
 
+    <!-- Wilayas Congestion Chart (Expandable) -->
+    <details class="card wilaya-chart-section hidden" id="wilayaChartCard" open>
+        <summary class="wilaya-chart-summary">
+            <div class="summary-content">
+                <p class="eyebrow">WILAYA DISTRIBUTION</p>
+                <span><i class="fas fa-chart-bar"></i> Links by BW utilization range</span>
+            </div>
+            <div class="wilaya-chart-controls">
+                <select id="wilayaSortSelect" title="Sort wilaya chart" aria-label="Sort wilaya chart">
+                    <option value="total-desc">Total Links (High→Low)</option>
+                    <option value="total-asc">Total Links (Low→High)</option>
+                    <option value="congestion-desc">Total Congestion (High→Low)</option>
+                    <option value="congestion-asc">Total Congestion (Low→High)</option>
+                    <option value="alphabetical">Alphabetical (A→Z)</option>
+                </select>
+            </div>
+            <span class="summary-icon"><i class="fas fa-chevron-down"></i></span>
+        </summary>
+        <div class="wilaya-chart-body">
+            <div class="chart-wrap chart-wrap-wilaya"><canvas id="wilayaChart"></canvas></div>
+        </div>
+    </details>
+
     <!-- Controls -->
     <div class="hidden" id="controlsWrap">
         <div class="controls-heading"><div><p class="eyebrow">LINK EXPLORER</p><h2>Inspect network paths</h2></div><span class="controls-hint"><i class="fas fa-sliders"></i> Refine the view</span></div>

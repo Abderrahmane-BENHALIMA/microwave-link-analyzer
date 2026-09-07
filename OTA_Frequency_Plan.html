@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OTA Frequency Plan — Upgrade Map</title>
+<style>
+:root{
+  --bg:#07111f; --panel:#0d1a2d; --panel2:#101f35; --line:#27405d;
+  --text:#e8f0f8; --muted:#91a7bc; --accent:#37c7ff; --accent2:#8b7cff;
+  --good:#4ade80; --warn:#fbbf24; --shadow:0 18px 55px rgba(0,0,0,.28);
+}
+*{box-sizing:border-box}
+body{margin:0;background:
+ radial-gradient(900px 500px at 15% -5%,rgba(55,199,255,.10),transparent 60%),
+ radial-gradient(850px 500px at 90% 0%,rgba(139,124,255,.11),transparent 60%),
+ var(--bg);color:var(--text);font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif}
+header{position:sticky;top:0;z-index:20;backdrop-filter:blur(14px);background:rgba(7,17,31,.82);border-bottom:1px solid rgba(128,167,204,.16)}
+.top{max-width:1450px;margin:auto;padding:18px 22px 16px;display:flex;gap:18px;align-items:center;justify-content:space-between}
+.brand{display:flex;gap:12px;align-items:center}
+.logo{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:grid;place-items:center;color:#03101c;font-weight:900;box-shadow:0 8px 30px rgba(55,199,255,.18)}
+h1{font-size:18px;margin:0 0 3px;letter-spacing:.1px}.sub{font-size:12px;color:var(--muted)}
+.tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+select,input,button{background:#0b1729;border:1px solid #29425d;color:var(--text);border-radius:10px;padding:9px 11px;font:inherit;font-size:12px}
+button{cursor:pointer}button:hover{border-color:#4f759c}
+main{max-width:1450px;margin:auto;padding:22px}
+.band{background:linear-gradient(180deg,rgba(17,32,52,.96),rgba(10,24,40,.96));border:1px solid rgba(111,150,190,.18);border-radius:18px;margin:0 0 22px;box-shadow:var(--shadow);overflow:hidden}
+.bandHead{display:flex;justify-content:space-between;align-items:flex-start;padding:18px 18px 14px;border-bottom:1px solid rgba(111,150,190,.15)}
+.bandTitle{font-size:17px;font-weight:750}.meta{color:var(--muted);font-size:11px;margin-top:4px}
+.legend{display:flex;gap:7px;flex-wrap:wrap}.pill{padding:5px 9px;border-radius:999px;border:1px solid rgba(109,151,194,.22);background:#0a1627;color:#aec0d1;font-size:10px}
+.spectrum{padding:12px 14px 16px;overflow:auto}
+.board{min-width:980px}
+.ruler{height:24px;position:relative;margin:0 12px 5px;border-bottom:1px dashed rgba(120,160,194,.35)}
+.tick{position:absolute;bottom:2px;transform:translateX(-50%);font-size:10px;color:#748da5;white-space:nowrap}
+.grid{position:relative;border:1px solid rgba(100,140,178,.17);border-radius:12px;overflow:hidden;background:#081422}
+.row{position:relative;height:70px;border-top:1px solid rgba(100,140,178,.15)}
+.row:first-child{border-top:0}
+.rowLabel{position:absolute;left:0;top:0;width:105px;height:100%;z-index:4;background:linear-gradient(90deg,#091726 80%,rgba(9,23,38,0));display:flex;flex-direction:column;justify-content:center;padding-left:12px;border-right:1px solid rgba(100,140,178,.10)}
+.cs{font-size:12px;font-weight:800}.count{font-size:9px;color:#7890a7;margin-top:3px}
+.track{position:absolute;left:105px;right:0;top:0;bottom:0}
+.block{position:absolute;top:9px;height:52px;border-radius:9px;border:1px solid rgba(154,198,230,.22);background:linear-gradient(180deg,rgba(45,78,107,.92),rgba(20,41,62,.95));box-shadow:0 5px 14px rgba(0,0,0,.13);cursor:pointer;overflow:hidden;transition:.16s transform,.16s border-color,.16s box-shadow,.16s background}
+.block:hover{transform:translateY(-1px);border-color:rgba(93,208,255,.75)}
+.block.sel{border-color:var(--accent);box-shadow:0 0 0 2px rgba(55,199,255,.18),0 8px 20px rgba(55,199,255,.10);background:linear-gradient(180deg,rgba(26,80,112,.98),rgba(16,49,72,.98))}
+.block.up{border-color:var(--good);box-shadow:0 0 0 2px rgba(74,222,128,.13),0 6px 18px rgba(74,222,128,.08);background:linear-gradient(180deg,rgba(30,89,69,.95),rgba(17,54,46,.98))}
+.block.dim{opacity:.20}
+.btop,.bmid,.bbot{text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 3px}
+.btop{height:17px;font-size:10px;font-weight:800;color:#d9f2ff}.bmid{height:18px;font-size:9px;color:#7edaff;border-top:1px solid rgba(255,255,255,.08);border-bottom:1px solid rgba(255,255,255,.08);display:flex;align-items:center;justify-content:center}.bbot{height:17px;font-size:10px;color:#b7d6ea}
+.note{padding:10px 14px 0;color:#7891a9;font-size:10px}
+.detail{display:grid;grid-template-columns:1fr;gap:12px;margin-top:12px}
+.detailBox{background:#081727;border:1px solid rgba(91,131,169,.18);border-radius:13px;padding:13px 14px}
+.detailTitle{font-size:12px;font-weight:800;margin-bottom:8px}
+.detailGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.upCard{background:#0b1a2c;border:1px solid rgba(91,131,169,.17);border-radius:10px;padding:9px}
+.upCard h4{margin:0 0 5px;font-size:10px;color:#83dfff}.freqs{font-size:11px;font-weight:700}.pair{display:flex;justify-content:space-between;gap:8px;margin-top:3px;font-size:10px;color:#9fb2c5}
+.empty{color:#687f97;font-size:11px}
+.footer{padding:0 22px 26px;max-width:1450px;margin:auto;color:#627c95;font-size:10px}
+@media(max-width:850px){.detailGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.top{align-items:flex-start;flex-direction:column}.tools{width:100%}}
+</style>
+</head>
+<body>
+<header><div class="top">
+  <div class="brand"><div class="logo">RF</div><div><h1>OTA Frequency Plan</h1><div class="sub">Duplex spectrum view with range-based channel-spacing upgrades</div></div></div>
+  <div class="tools">
+    <select id="bandSelect"><option value="ALL">All bands</option></select>
+    <input id="search" placeholder="Search frequency…">
+    <button id="clear">Clear</button>
+  </div>
+</div></header>
+<main id="app"></main>
+<div class="footer">Upgrade logic: a higher-CS channel is highlighted when its occupied frequency range overlaps or touches the selected channel’s range. This matches the example where 15 GHz 7 MHz 14812.5 can map to 14 MHz 14809 / 14823 and 28 MHz 14823, but not 56 MHz 14865.</div>
+
+<script>
+const DATA = {"bands":[{"name":"42GHz","rows":{"7.0":[{"low":40553.5,"high":42053.5,"cs":7.0},{"low":40560.5,"high":42060.5,"cs":7.0},{"low":40567.5,"high":42067.5,"cs":7.0},{"low":40574.5,"high":42074.5,"cs":7.0},{"low":40581.5,"high":42081.5,"cs":7.0},{"low":40588.5,"high":42088.5,"cs":7.0},{"low":40595.5,"high":42095.5,"cs":7.0},{"low":40602.5,"high":42102.5,"cs":7.0},{"low":40609.5,"high":42109.5,"cs":7.0},{"low":40616.5,"high":42116.5,"cs":7.0},{"low":40623.5,"high":42123.5,"cs":7.0},{"low":40630.5,"high":42130.5,"cs":7.0},{"low":40637.5,"high":42137.5,"cs":7.0},{"low":40644.5,"high":42144.5,"cs":7.0},{"low":40651.5,"high":42151.5,"cs":7.0},{"low":40658.5,"high":42158.5,"cs":7.0}],"14.0":[{"low":40557.0,"high":42057.0,"cs":14.0},{"low":40571.0,"high":42071.0,"cs":14.0},{"low":40585.0,"high":42085.0,"cs":14.0},{"low":40599.0,"high":42099.0,"cs":14.0},{"low":40613.0,"high":42113.0,"cs":14.0},{"low":40627.0,"high":42127.0,"cs":14.0},{"low":40641.0,"high":42141.0,"cs":14.0},{"low":40655.0,"high":42155.0,"cs":14.0}],"28.0":[{"low":40564.0,"high":42064.0,"cs":28.0},{"low":40592.0,"high":42092.0,"cs":28.0},{"low":40620.0,"high":42120.0,"cs":28.0},{"low":40648.0,"high":42148.0,"cs":28.0}],"56.0":[{"low":40578.0,"high":42078.0,"cs":56.0},{"low":40634.0,"high":42134.0,"cs":56.0}],"112.0":[{"low":40606.0,"high":42106.0,"cs":112.0}]},"cs":[7.0,14.0,28.0,56.0,112.0]},{"name":"38 Ghz","rows":{"7.0":[{"low":38055.5,"high":39315.5,"cs":7.0},{"low":38062.5,"high":39322.5,"cs":7.0},{"low":38069.5,"high":39329.5,"cs":7.0},{"low":38076.5,"high":39336.5,"cs":7.0},{"low":38083.5,"high":39343.5,"cs":7.0},{"low":38090.5,"high":39350.5,"cs":7.0},{"low":38097.5,"high":39357.5,"cs":7.0},{"low":38104.5,"high":39364.5,"cs":7.0},{"low":38111.5,"high":39371.5,"cs":7.0},{"low":38118.5,"high":39378.5,"cs":7.0},{"low":38125.5,"high":39385.5,"cs":7.0},{"low":38132.5,"high":39392.5,"cs":7.0},{"low":38139.5,"high":39399.5,"cs":7.0},{"low":38146.5,"high":39406.5,"cs":7.0},{"low":38153.5,"high":39413.5,"cs":7.0},{"low":38160.5,"high":39420.5,"cs":7.0},{"low":38167.5,"high":39427.5,"cs":7.0},{"low":38174.5,"high":39434.5,"cs":7.0}],"14.0":[{"low":38059.0,"high":39319.0,"cs":14.0},{"low":38073.0,"high":39333.0,"cs":14.0},{"low":38087.0,"high":39347.0,"cs":14.0},{"low":38101.0,"high":39361.0,"cs":14.0},{"low":38115.0,"high":39375.0,"cs":14.0},{"low":38129.0,"high":39389.0,"cs":14.0},{"low":38143.0,"high":39403.0,"cs":14.0},{"low":38157.0,"high":39417.0,"cs":14.0},{"low":38171.0,"high":39431.0,"cs":14.0}],"28.0":[{"low":38080.0,"high":39340.0,"cs":28.0},{"low":38108.0,"high":39368.0,"cs":28.0},{"low":38136.0,"high":39396.0,"cs":28.0},{"low":38164.0,"high":39424.0,"cs":28.0}],"56.0":[{"low":38094.0,"high":39354.0,"cs":56.0},{"low":38150.0,"high":39410.0,"cs":56.0}],"112.0":[{"low":38122.0,"high":39382.0,"cs":112.0}]},"cs":[7.0,14.0,28.0,56.0,112.0]},{"name":"26 GHz","rows":{"7.0":[{"low":25294.5,"high":26302.5,"cs":7.0},{"low":25301.5,"high":26309.5,"cs":7.0},{"low":25308.5,"high":26316.5,"cs":7.0},{"low":25315.5,"high":26323.5,"cs":7.0},{"low":25322.5,"high":26330.5,"cs":7.0},{"low":25329.5,"high":26337.5,"cs":7.0},{"low":25336.5,"high":26344.5,"cs":7.0},{"low":25343.5,"high":26351.5,"cs":7.0},{"low":25350.5,"high":26358.5,"cs":7.0},{"low":25357.5,"high":26365.5,"cs":7.0},{"low":25364.5,"high":26372.5,"cs":7.0},{"low":25371.5,"high":26379.5,"cs":7.0},{"low":25378.5,"high":26386.5,"cs":7.0},{"low":25385.5,"high":26393.5,"cs":7.0},{"low":25392.5,"high":26400.5,"cs":7.0},{"low":25399.5,"high":26407.5,"cs":7.0},{"low":25406.5,"high":26414.5,"cs":7.0},{"low":25413.5,"high":26421.5,"cs":7.0},{"low":25420.5,"high":26428.5,"cs":7.0},{"low":25427.5,"high":26435.5,"cs":7.0},{"low":25434.5,"high":26442.5,"cs":7.0},{"low":25441.5,"high":26449.5,"cs":7.0}],"14.0":[{"low":25298.0,"high":26306.0,"cs":14.0},{"low":25312.0,"high":26320.0,"cs":14.0},{"low":25326.0,"high":26334.0,"cs":14.0},{"low":25340.0,"high":26348.0,"cs":14.0},{"low":25354.0,"high":26362.0,"cs":14.0},{"low":25368.0,"high":26376.0,"cs":14.0},{"low":25382.0,"high":26390.0,"cs":14.0},{"low":25396.0,"high":26404.0,"cs":14.0},{"low":25410.0,"high":26418.0,"cs":14.0},{"low":25424.0,"high":26432.0,"cs":14.0},{"low":25438.0,"high":26446.0,"cs":14.0}],"28.0":[{"low":25319.0,"high":26327.0,"cs":28.0},{"low":25347.0,"high":26355.0,"cs":28.0},{"low":25375.0,"high":26383.0,"cs":28.0},{"low":25403.0,"high":26411.0,"cs":28.0},{"low":25431.0,"high":26439.0,"cs":28.0}],"56.0":[{"low":25361.0,"high":26369.0,"cs":56.0},{"low":25417.0,"high":26425.0,"cs":56.0}],"112.0":[{"low":25389.0,"high":26397.0,"cs":112.0}]},"cs":[7.0,14.0,28.0,56.0,112.0]},{"name":"Eband-80GHz","rows":{"125.0":[{"low":71187.5,"high":81187.5,"cs":125.0},{"low":71312.5,"high":81312.5,"cs":125.0},{"low":71437.5,"high":81437.5,"cs":125.0},{"low":71562.5,"high":81562.5,"cs":125.0},{"low":71687.5,"high":81687.5,"cs":125.0},{"low":71812.5,"high":81812.5,"cs":125.0},{"low":71937.5,"high":81937.5,"cs":125.0},{"low":72062.5,"high":82062.5,"cs":125.0}],"250.0":[{"low":71250.0,"high":81250.0,"cs":250.0},{"low":71500.0,"high":81500.0,"cs":250.0},{"low":71750.0,"high":81750.0,"cs":250.0},{"low":72000.0,"high":82000.0,"cs":250.0}],"500.0":[{"low":71375.0,"high":81375.0,"cs":500.0},{"low":71875.0,"high":81875.0,"cs":500.0}],"1000.0":[{"low":71625.0,"high":81625.0,"cs":1000.0}]},"cs":[125.0,250.0,500.0,1000.0]},{"name":"11 GHz","rows":{"40.0":[{"low":10835.0,"high":11365.0,"cs":40.0}],"41.0":[{"low":10915.0,"high":11445.0,"cs":41.0}],"42.0":[{"low":10995.0,"high":11525.0,"cs":42.0}],"43.0":[{"low":11075.0,"high":11605.0,"cs":43.0}],"44.0":[{"low":11155.0,"high":11685.0,"cs":44.0}]},"cs":[40.0,41.0,42.0,43.0,44.0]},{"name":"18 GHz","rows":{"27.5":[{"low":17782.5,"high":18792.5,"cs":27.5},{"low":17810.0,"high":18820.0,"cs":27.5},{"low":17837.5,"high":18847.5,"cs":27.5},{"low":17865.0,"high":18875.0,"cs":27.5},{"low":17892.5,"high":18902.5,"cs":27.5},{"low":17920.0,"high":18930.0,"cs":27.5},{"low":17947.5,"high":18957.5,"cs":27.5},{"low":17975.0,"high":18985.0,"cs":27.5},{"low":18002.5,"high":19012.5,"cs":27.5},{"low":18030.0,"high":19040.0,"cs":27.5},{"low":18057.5,"high":19067.5,"cs":27.5},{"low":18085.0,"high":19095.0,"cs":27.5}],"55.0":[{"low":17810.0,"high":18820.0,"cs":55.0},{"low":17865.0,"high":18875.0,"cs":55.0},{"low":17920.0,"high":18930.0,"cs":55.0},{"low":17975.0,"high":18985.0,"cs":55.0},{"low":18030.0,"high":19040.0,"cs":55.0}],"110.0":[{"low":17920.0,"high":18930.0,"cs":110.0},{"low":18030.0,"high":19040.0,"cs":110.0}]},"cs":[27.5,55.0,110.0]},{"name":"15 Ghz","rows":{"7.0":[{"low":14805.5,"high":15225.5,"cs":7.0},{"low":14812.5,"high":15232.5,"cs":7.0},{"low":14819.5,"high":15239.5,"cs":7.0},{"low":14826.5,"high":15246.5,"cs":7.0},{"low":14833.5,"high":15253.5,"cs":7.0},{"low":14840.5,"high":15260.5,"cs":7.0},{"low":14847.5,"high":15267.5,"cs":7.0},{"low":14854.5,"high":15274.5,"cs":7.0},{"low":14861.5,"high":15281.5,"cs":7.0},{"low":14868.5,"high":15288.5,"cs":7.0},{"low":14875.5,"high":15295.5,"cs":7.0},{"low":14882.5,"high":15302.5,"cs":7.0},{"low":14889.5,"high":15309.5,"cs":7.0}],"14.0":[{"low":14809.0,"high":15229.0,"cs":14.0},{"low":14823.0,"high":15243.0,"cs":14.0},{"low":14837.0,"high":15257.0,"cs":14.0},{"low":14851.0,"high":15271.0,"cs":14.0},{"low":14865.0,"high":15285.0,"cs":14.0},{"low":14879.0,"high":15299.0,"cs":14.0}],"28.0":[{"low":14823.0,"high":15243.0,"cs":28.0},{"low":14851.0,"high":15271.0,"cs":28.0},{"low":14879.0,"high":15299.0,"cs":28.0}],"56.0":[{"low":14865.0,"high":15285.0,"cs":56.0}]},"cs":[7.0,14.0,28.0,56.0]},{"name":"7 GHz","rows":{"28.0":[{"low":7438.5,"high":7599.5,"cs":28.0},{"low":7466.5,"high":7627.5,"cs":28.0},{"low":7494.5,"high":7655.5,"cs":28.0},{"low":7522.5,"high":7683.5,"cs":28.0},{"low":7550.5,"high":7711.5,"cs":28.0}],"56.0":[{"low":7452.5,"high":7613.5,"cs":56.0},{"low":7508.5,"high":7669.5,"cs":56.0}]},"cs":[28.0,56.0]}]};
+
+function fmt(x){
+  const s = Number(x).toFixed(3);
+  return s.replace(/\.?0+$/,'');
+}
+function normBand(b){return b.replace(/\\s+/g,'').toUpperCase()}
+function build(){
+  const sel=document.getElementById('bandSelect');
+  DATA.bands.forEach(b=>{const o=document.createElement('option');o.value=b.name;o.textContent=b.name;sel.appendChild(o)});
+  render();
+}
+let selected=null;
+
+function candidateMap(band, baseCs, baseCh){
+  const rows=band.rows, result={};
+  const baseLo=baseCh.low-baseCs/2, baseHi=baseCh.low+baseCs/2;
+  band.cs.filter(c=>c>baseCs).forEach(c=>{
+    result[c]=rows[c.toFixed(1)].filter(ch=>{
+      const lo=ch.low-c/2, hi=ch.low+c/2;
+      return hi >= baseLo-1e-9 && lo <= baseHi+1e-9;
+    });
+  });
+  return result;
+}
+
+function render(){
+  const app=document.getElementById('app'), bandFilter=document.getElementById('bandSelect').value;
+  const q=document.getElementById('search').value.trim();
+  app.innerHTML='';
+  DATA.bands.filter(b=>bandFilter==='ALL'||b.name===bandFilter).forEach(b=>{
+    const sec=document.createElement('section');sec.className='band';
+    const total=b.cs.reduce((a,c)=>a+b.rows[c.toFixed(1)].length,0);
+    const max=b.cs[b.cs.length-1];
+    sec.innerHTML=`<div class="bandHead"><div><div class="bandTitle">${b.name}</div><div class="meta">${total} channels • ${b.cs.map(c=>fmt(c)+' MHz').join(' · ')}</div></div><div class="legend">${b.cs.map(c=>`<span class="pill">${fmt(c)} MHz</span>`).join('')}</div></div>`;
+    const spectrum=document.createElement('div');spectrum.className='spectrum';
+    const board=document.createElement('div');board.className='board';
+    const all=b.cs.flatMap(c=>b.rows[c.toFixed(1)]);
+    const min=Math.min(...all.map(x=>x.low))-max/2, maxF=Math.max(...all.map(x=>x.low))+max/2;
+    const span=Math.max(maxF-min,1);
+    const ruler=document.createElement('div');ruler.className='ruler';
+    for(let i=0;i<=6;i++){const t=document.createElement('div');t.className='tick';t.style.left=(i/6*100)+'%';t.textContent=fmt(min+i*span/6);ruler.appendChild(t)}
+    board.appendChild(ruler);
+    const grid=document.createElement('div');grid.className='grid';
+    b.cs.sort((a,z)=>a-z).forEach(c=>{
+      const row=document.createElement('div');row.className='row';
+      const chans=b.rows[c.toFixed(1)];
+      row.innerHTML=`<div class="rowLabel"><div class="cs">${fmt(c)} MHz</div><div class="count">${chans.length} channel${chans.length>1?'s':''}</div></div>`;
+      const track=document.createElement('div');track.className='track';
+      chans.forEach((ch,idx)=>{
+        const block=document.createElement('div');block.className='block';
+        const x=((ch.low-c/2)-min)/span*100;
+        const w=(c/span)*100;
+        block.style.left=x+'%';block.style.width=Math.max(w,2.2)+'%';
+        block.dataset.band=b.name;block.dataset.cs=c;block.dataset.idx=idx;
+        block.innerHTML=`<div class="btop">${fmt(ch.high)}</div><div class="bmid">${fmt(c)} MHz</div><div class="bbot">${fmt(ch.low)}</div>`;
+        block.title=`${b.name} • ${fmt(c)} MHz • ${fmt(ch.low)} / ${fmt(ch.high)}`;
+        block.addEventListener('click',()=>selectChannel(b,ch,c,idx));
+        if(q && !(`${ch.low} ${ch.high} ${c} ${b.name}`).toLowerCase().includes(q.toLowerCase())) block.classList.add('dim');
+        if(selected && selected.band===b.name && selected.cs===c && selected.idx===idx) block.classList.add('sel');
+        if(selected && selected.band===b.name && selected.cs===c && selected.upgrades && selected.upgrades[c]) {
+          if(selected.upgrades[c].some(u=>Math.abs(u.low-ch.low)<1e-9)) block.classList.add('up');
+        }
+        track.appendChild(block);
+      });
+      row.appendChild(track);grid.appendChild(row);
+    });
+    board.appendChild(grid);spectrum.appendChild(board);sec.appendChild(spectrum);
+
+    const detail=document.createElement('div');detail.className='detail';detail.style.padding='0 14px 14px';
+    const box=document.createElement('div');box.className='detailBox';
+    if(selected && selected.band===b.name){
+      const base=selected.ch, m=selected.upgrades;
+      box.innerHTML=`<div class="detailTitle">Upgrade path for <span style="color:#62d6ff">${fmt(selected.cs)} MHz</span> — ${fmt(base.low)} / ${fmt(base.high)}</div>`;
+      const dg=document.createElement('div');dg.className='detailGrid';
+      b.cs.filter(c=>c>selected.cs).forEach(c=>{
+        const card=document.createElement('div');card.className='upCard';
+        const arr=m[c]||[];
+        card.innerHTML=`<h4>→ ${fmt(c)} MHz</h4>${arr.length?arr.map(x=>`<div class="freqs">${fmt(x.low)} / ${fmt(x.high)}</div><div class="pair"><span>range</span><span>${fmt(x.low-c/2)}–${fmt(x.low+c/2)}</span></div>`).join(''):'<div class="empty">No matching range</div>'}`;
+        dg.appendChild(card);
+      });
+      box.appendChild(dg);
+    }else{
+      box.innerHTML=`<div class="detailTitle">Select any channel block</div><div class="empty">The selected channel will highlight every valid higher-CS upgrade on the spectrum.</div>`;
+    }
+    detail.appendChild(box);sec.appendChild(detail);app.appendChild(sec);
+  });
+}
+
+function selectChannel(b,ch,cs,idx){
+  selected={band:b.name,cs,idx,ch};
+  selected.upgrades=candidateMap(b,cs,ch);
+  render();
+  document.querySelector(`[data-band="${CSS.escape(b.name)}"][data-cs="${cs}"][data-idx="${idx}"]`)?.scrollIntoView({block:'center',inline:'center',behavior:'smooth'});
+}
+document.getElementById('bandSelect').addEventListener('change',()=>{selected=null;render()});
+document.getElementById('search').addEventListener('input',render);
+document.getElementById('clear').addEventListener('click',()=>{document.getElementById('search').value='';selected=null;render()});
+build();
+</script>
+</body>
+</html>
