@@ -115,6 +115,81 @@ def get_pla_id(row):
     sk = row.get('Sink PLA ID', '') or ''
     return src or sk or '—'
 
+def normalize_short_link_name(link_name, source_ne, sink_ne):
+    """Build the report link name from endpoint names when the source name is too short."""
+    link_name = re.sub(r'\s+', '', str(link_name or '').strip())
+    if len(link_name) >= 5:
+        return link_name
+    source_name = re.sub(r'\s+', '', str(source_ne or '').strip())
+    sink_name = re.sub(r'\s+', '', str(sink_ne or '').strip())
+    if source_name and sink_name:
+        return f'{source_name}-{sink_name}'
+    return link_name
+
+def load_wilayas_mapping():
+    """Load Wilayas.csv and create a Site Code -> Wilaya mapping."""
+    try:
+        # Try UTF-8 first, then fallback to ISO-8859-1 for French accents
+        try:
+            df_wilayas = pd.read_csv('Wilayas.csv', encoding='utf-8')
+        except UnicodeDecodeError:
+            df_wilayas = pd.read_csv('Wilayas.csv', encoding='iso-8859-1')
+        
+        # Create mapping from Site Code (2nd column) to Wilaya (3rd column)
+        wilayas_map = {}
+        for _, row in df_wilayas.iterrows():
+            site_code = str(row.get('Site Code', '')).strip()
+            wilaya = str(row.get('Wilaya', '')).strip()
+            if site_code and wilaya:
+                wilayas_map[site_code] = wilaya
+        return wilayas_map
+    except Exception as e:
+        print(f"Warning: Could not load Wilayas.csv: {e}")
+        return {}
+
+def get_wilaya_from_link_name(link_name, wilayas_map):
+    """
+    Find wilaya by checking if link name starts with any Site Code (case-insensitive).
+    If no start match, then check if it contains any Site Code.
+    Site Codes are like 'A01', 'A16', etc.
+    """
+    if not link_name or not wilayas_map:
+        return None
+    
+    link_name_upper = str(link_name).upper().strip()
+    # Sort site codes by length (longest first) to match longer codes first
+    sorted_codes = sorted(wilayas_map.keys(), key=len, reverse=True)
+    
+    # First pass: check if link name starts with site code
+    for site_code in sorted_codes:
+        if link_name_upper.startswith(site_code.upper()):
+            return wilayas_map[site_code]
+    
+    # Second pass: check if link name contains site code (original logic)
+    for site_code in sorted_codes:
+        if site_code.upper() in link_name_upper:
+            return wilayas_map[site_code]
+    
+    return None
+
+def deduplicate_by_link_name(records):
+    """Keep one record per link name and retain duplicate rows as variants."""
+    unique_records = []
+    records_by_name = {}
+    for record in records:
+        link_name = re.sub(r'\s+', '', str(record.get('linkName', '') or '').strip())
+        if not link_name:
+            continue
+        normalized_name = link_name.casefold()
+        record['linkName'] = link_name
+        if normalized_name not in records_by_name:
+            record['variants'] = []
+            records_by_name[normalized_name] = record
+            unique_records.append(record)
+        else:
+            records_by_name[normalized_name]['variants'].append(record)
+    return unique_records
+
 def parse_csv_to_links(csv_text):
     """
     Parse the CSV text and return a list of link dictionaries.
@@ -161,11 +236,13 @@ def parse_csv_to_links(csv_text):
             freqKey = infer_freq_from_mhz(row.get('Source NE Frequency (MHz)')) or \
                       infer_freq_from_mhz(row.get('Sink NE Frequency (MHz)'))
 
+        source_ne = row.get('Source NE Name', '—')
+        sink_ne = row.get('Sink NE Name', '—')
         link = {
-            'linkName': row.get('Link Name', '—'),
-            'srcNE': row.get('Source NE Name', '—'),
+            'linkName': (normalize_short_link_name(row.get('Link Name', ''), source_ne, sink_ne) or '—').replace(' ', ''),
+            'srcNE': source_ne,
             'srcBoard': row.get('Source Board', '—'),
-            'sinkNE': row.get('Sink NE Name', '—'),
+            'sinkNE': sink_ne,
             'sinkBoard': row.get('Sink Board', '—'),
             'level': extract_level(row.get('Level')),
             'levelRaw': row.get('Level', '—'),
@@ -195,7 +272,7 @@ def parse_csv_to_links(csv_text):
             'skPLAType': row.get('Sink PLA Type', ''),
         }
         links.append(link)
-    return links
+    return deduplicate_by_link_name(links)
 
 def parse_float(val):
     """Convert to float if possible, else None."""
@@ -214,6 +291,8 @@ def parse_congestion_excel(file_bytes):
       - 'summary': dict with wilaya summary (counts per range)
       - 'topUtil': list of top links by BW utilization (from Throughput statistic sheet)
       - 'topDrop': list of top links by Drop (from Throughput statistic sheet)
+    
+    Wilaya is now derived from the link name by matching Site Codes from Wilayas.csv.
     """
     if openpyxl is None:
         raise ImportError(
@@ -221,146 +300,124 @@ def parse_congestion_excel(file_bytes):
             "Please install it with: pip install openpyxl"
         )
 
-    # Read all sheets
+    # Load the wilayas mapping
+    wilayas_map = load_wilayas_mapping()
+
+   # Read all sheets
     xl = pd.ExcelFile(BytesIO(file_bytes))
     sheet_names = xl.sheet_names
 
     # 1. ALL sheet (main per-link data)
     links = []
-    if 'ALL' in sheet_names:
-        df_all = pd.read_excel(xl, sheet_name='ALL', dtype=str)
-        # Clean column names: strip spaces
-        df_all.columns = df_all.columns.str.strip()
-        # Rename columns to standardized names
-        rename_map = {
-            'wilaya': 'wilaya',
-            'Link name': 'linkName',
-            'BW Utilization (%)': 'bwUtil',
-            'BW Utilization   (kbps)': 'bwKbps',
-            'Drop (%)': 'drop',
-            'Rang(%)': 'rang'
-        }
-        # Keep only needed columns
-        df_all = df_all[list(rename_map.keys())].copy()
-        df_all.rename(columns=rename_map, inplace=True)
+    # Find the first sheet that contains "all" (case-insensitive)
+    all_sheet = next((sheet for sheet in sheet_names if 'all' in sheet.lower()), None)
+
+    if all_sheet:
+        df_all = pd.read_excel(xl, sheet_name=all_sheet, dtype=str)
+        # Match report columns despite inconsistent spacing or capitalization.
+        # Read the sheet and keep only the first 6 columns
+        df_all = df_all.iloc[:, :6].copy()
+
+        # Assign the column names explicitly
+        df_all.columns = ['wilaya', 'linkName', 'bwUtil', 'bwKbps', 'drop', 'rang']
+
+        # Continue with the rest of your processing...
         # Convert numeric columns
         for col in ['bwUtil', 'bwKbps', 'drop']:
             df_all[col] = pd.to_numeric(df_all[col], errors='coerce')
+            
         # Drop rows with missing link name
-        df_all = df_all.dropna(subset=['linkName'])
+        df_all['linkName'] = df_all['linkName'].fillna('').astype(str).str.strip().str.replace(r'\s+', '', regex=True)
+        df_all = df_all[df_all['linkName'] != '']
+
+        # Derive wilaya from link name
+        df_all['wilaya'] = df_all['linkName'].apply(lambda x: get_wilaya_from_link_name(x, wilayas_map) or '—')
+
         # Convert to list of dicts
-        links = df_all.to_dict(orient='records')
+        links = deduplicate_by_link_name(df_all.to_dict(orient='records'))
+        """  def normalize_column_name(name):
+            return re.sub(r'\s+', ' ', str(name)).strip().casefold()
 
-    # 2. Summary sheet
+        column_lookup = {
+            normalize_column_name(column): column for column in df_all.columns
+        }
+        rename_map = {
+            'Link name': 'linkName',
+            'BW Utilization (%)': 'bwUtil',
+            'BW Utilization (kbps)': 'bwKbps',
+            'Drop (%)': 'drop',
+            'Rang(%)': 'rang'
+        }
+        selected_columns = {}
+        for expected_name, output_name in rename_map.items():
+            source_name = column_lookup.get(normalize_column_name(expected_name))
+            if source_name is not None:
+                selected_columns[source_name] = output_name
+            else:
+                df_all[output_name] = None
+        df_all = df_all[list(selected_columns)].rename(columns=selected_columns)
+        for output_name in rename_map.values():
+            if output_name not in df_all.columns:
+                df_all[output_name] = None
+        df_all = df_all[list(rename_map.values())]
+        # Convert numeric columns
+        for col in ['bwUtil', 'bwKbps', 'drop']:
+            df_all[col] = pd.to_numeric(df_all[col], errors='coerce')
+        # Drop rows with missing link name and keep one row per unique link.
+        df_all['linkName'] = df_all['linkName'].fillna('').astype(str).str.strip().str.replace(r'\s+', '', regex=True)
+        df_all = df_all[df_all['linkName'] != '']
+        
+        # Derive wilaya from link name using Wilayas.csv mapping
+        df_all['wilaya'] = df_all['linkName'].apply(lambda x: get_wilaya_from_link_name(x, wilayas_map) or '—')
+        
+        # Convert to list of dicts
+        links = deduplicate_by_link_name(df_all.to_dict(orient='records')) """
+
+    # 2. Build summary from links (using the new wilaya assignments)
     summary_data = {}
-    if 'Summary' in sheet_names:
-        # Try to read the sheet intelligently
-        # First, read without header to inspect
-        df_raw = pd.read_excel(xl, sheet_name='Summary', header=None, dtype=str)
-        # Find the row that contains 'Wilaya' (case-insensitive)
-        header_row_idx = None
-        for idx, row in df_raw.iterrows():
-            # Check if any cell in the row contains 'Wilaya'
-            if row.astype(str).str.contains('Wilaya', case=False, na=False).any():
-                header_row_idx = idx
-                break
-        if header_row_idx is not None:
-            # Use that row as header
-            df_summary = pd.read_excel(xl, sheet_name='Summary', header=header_row_idx, dtype=str)
-            # Clean column names
-            df_summary.columns = df_summary.columns.str.strip()
-            # Rename columns to standard names
-            col_map = {}
-            for col in df_summary.columns:
-                col_clean = col.strip()
-                if 'Wilaya' in col_clean:
-                    col_map[col] = 'Wilaya'
-                elif '70-80' in col_clean or '[70%-80%]' in col_clean:
-                    col_map[col] = '70-80%'
-                elif '80-90' in col_clean or '[80%-90%]' in col_clean:
-                    col_map[col] = '80-90%'
-                elif '90-100' in col_clean or '[90%-100%]' in col_clean:
-                    col_map[col] = '90-100%'
-                elif 'Total' in col_clean:
-                    col_map[col] = 'Total'
-            df_summary.rename(columns=col_map, inplace=True)
-            # Keep only needed columns
-            needed = ['Wilaya', '70-80%', '80-90%', '90-100%', 'Total']
-            for col in needed:
-                if col not in df_summary.columns:
-                    df_summary[col] = 0
-            df_summary = df_summary[needed]
-
-            # Convert numeric columns
-            for col in ['70-80%', '80-90%', '90-100%', 'Total']:
-                df_summary[col] = pd.to_numeric(df_summary[col], errors='coerce').fillna(0).astype(int)
-
-            # Build summary dict
-            for _, row in df_summary.iterrows():
-                wilaya = str(row['Wilaya']).strip()
-                if wilaya and wilaya != 'Total général' and wilaya != 'Total':
-                    summary_data[wilaya] = {
-                        '70-80%': int(row['70-80%']),
-                        '80-90%': int(row['80-90%']),
-                        '90-100%': int(row['90-100%']),
-                        'total': int(row['Total'])
-                    }
-            # Add total row if present
-            total_row = df_summary[df_summary['Wilaya'].str.contains('Total', case=False, na=False)]
-            if not total_row.empty:
-                summary_data['Total général'] = {
-                    '70-80%': int(total_row.iloc[0]['70-80%']),
-                    '80-90%': int(total_row.iloc[0]['80-90%']),
-                    '90-100%': int(total_row.iloc[0]['90-100%']),
-                    'total': int(total_row.iloc[0]['Total'])
-                }
-        else:
-            # Fallback: try with header=1 (skip first row)
-            try:
-                df_summary = pd.read_excel(xl, sheet_name='Summary', header=1, dtype=str)
-                df_summary.columns = df_summary.columns.str.strip()
-                # Rename as above
-                col_map = {}
-                for col in df_summary.columns:
-                    col_clean = col.strip()
-                    if 'Wilaya' in col_clean:
-                        col_map[col] = 'Wilaya'
-                    elif '70-80' in col_clean or '[70%-80%]' in col_clean:
-                        col_map[col] = '70-80%'
-                    elif '80-90' in col_clean or '[80%-90%]' in col_clean:
-                        col_map[col] = '80-90%'
-                    elif '90-100' in col_clean or '[90%-100%]' in col_clean:
-                        col_map[col] = '90-100%'
-                    elif 'Total' in col_clean:
-                        col_map[col] = 'Total'
-                df_summary.rename(columns=col_map, inplace=True)
-                needed = ['Wilaya', '70-80%', '80-90%', '90-100%', 'Total']
-                for col in needed:
-                    if col not in df_summary.columns:
-                        df_summary[col] = 0
-                df_summary = df_summary[needed]
-                for col in ['70-80%', '80-90%', '90-100%', 'Total']:
-                    df_summary[col] = pd.to_numeric(df_summary[col], errors='coerce').fillna(0).astype(int)
-                for _, row in df_summary.iterrows():
-                    wilaya = str(row['Wilaya']).strip()
-                    if wilaya and wilaya != 'Total général' and wilaya != 'Total':
-                        summary_data[wilaya] = {
-                            '70-80%': int(row['70-80%']),
-                            '80-90%': int(row['80-90%']),
-                            '90-100%': int(row['90-100%']),
-                            'total': int(row['Total'])
-                        }
-                total_row = df_summary[df_summary['Wilaya'].str.contains('Total', case=False, na=False)]
-                if not total_row.empty:
-                    summary_data['Total général'] = {
-                        '70-80%': int(total_row.iloc[0]['70-80%']),
-                        '80-90%': int(total_row.iloc[0]['80-90%']),
-                        '90-100%': int(total_row.iloc[0]['90-100%']),
-                        'total': int(total_row.iloc[0]['Total'])
-                    }
-            except Exception:
-                # If all fails, leave summary empty
-                pass
+    if links:
+        # Group links by wilaya and congestion range
+        wilaya_stats = {}
+        for link in links:
+            wilaya = link.get('wilaya', '—')
+            bw_util = link.get('bwUtil')
+            
+            if wilaya not in wilaya_stats:
+                wilaya_stats[wilaya] = {'70-80%': 0, '80-90%': 0, '90-100%': 0, 'total': 0}
+            
+            wilaya_stats[wilaya]['total'] += 1
+            
+            # Categorize by BW utilization range
+            if bw_util is not None:
+                try:
+                    util = float(bw_util)
+                    if 70 <= util < 80:
+                        wilaya_stats[wilaya]['70-80%'] += 1
+                    elif 80 <= util < 90:
+                        wilaya_stats[wilaya]['80-90%'] += 1
+                    elif 90 <= util <= 100:
+                        wilaya_stats[wilaya]['90-100%'] += 1
+                except (ValueError, TypeError):
+                    pass
+        
+        # Convert to summary_data format
+        for wilaya, stats in wilaya_stats.items():
+            summary_data[wilaya] = {
+                '70-80%': stats['70-80%'],
+                '80-90%': stats['80-90%'],
+                '90-100%': stats['90-100%'],
+                'total': stats['total']
+            }
+        
+        # Calculate grand total if multiple wilayas exist
+        if summary_data and len(summary_data) > 1:
+            total_general = {'70-80%': 0, '80-90%': 0, '90-100%': 0, 'total': 0}
+            for stats in summary_data.values():
+                total_general['70-80%'] += stats.get('70-80%', 0)
+                total_general['80-90%'] += stats.get('80-90%', 0)
+                total_general['90-100%'] += stats.get('90-100%', 0)
+                total_general['total'] += stats.get('total', 0)
+            summary_data['Total général'] = total_general
 
     # 3. Throughput statistic sheet (optional)
     top_util = []

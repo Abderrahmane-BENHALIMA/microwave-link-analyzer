@@ -7,6 +7,8 @@ let mergedData = [];
 let filteredData = [];
 let chartInstance = null;
 let congestionChartInstance = null;
+let wilayaChartInstance = null;
+let wilayaChartSortMode = 'total-desc'; // Track wilaya chart sorting mode
 let currentPage = 1;
 const pageSize = 24;
 
@@ -69,6 +71,7 @@ function setTheme(t) {
     themeIcon.className = t === 'dark' ? 'fas fa-sun' : 'fas fa-moon';
     if (chartInstance) updateChartColors();
     if (congestionChartInstance) updateCongestionChartColors();
+    if (wilayaChartInstance) updateWilayaChartColors();
 }
 function toggleTheme() { setTheme(getTheme() === 'light' ? 'dark' : 'light'); }
 const saved = localStorage.getItem('mw-theme');
@@ -118,7 +121,9 @@ function uploadCongestion(file) {
             showToast('Loaded congestion data for '+data.links.length+' links', 'success');
             $('congestionUploadLabel').textContent = 'Congestion loaded — ' + data.links.length + ' links';
         })
-        .catch(e => showToast('Congestion upload failed: '+e, 'error'));
+        .catch(e => showToast('Congestion upload failed: '+e, 'error')
+
+    );
 }
 
 // ============================================================
@@ -133,8 +138,45 @@ function mergeAndRender() {
     }
 
     const congMap = {};
-    congestionData.links.forEach(c => { congMap[c.linkName] = c; });
-    mergedData = allData.map(link => ({ ...link, congestion: congMap[link.linkName] || null }));
+    congestionData.links.forEach(c => {
+        const key = String(c.linkName || '').trim().replace(/\s+/g, '').toLowerCase();
+        if (key && !congMap[key]) congMap[key] = c;
+    });
+    const normalizeMatchText = value => String(value || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '');
+    const findCongestionMatches = link => {
+        const linkName = String(link.linkName || '').trim();
+        const exact = congMap[linkName.toLowerCase()];
+        if (exact) return [exact];
+        if (linkName.length >= 5) return [];
+
+        const sourceNE = normalizeMatchText(link.srcNE);
+        const sinkNE = normalizeMatchText(link.sinkNE);
+        if (!sourceNE || !sinkNE) return [];
+        return congestionData.links.filter(congestionLink => {
+            const congestionName = normalizeMatchText(congestionLink.linkName);
+            const forwardMatch = congestionName.includes(sourceNE) && congestionName.includes(sinkNE);
+            return forwardMatch;
+        });
+    };
+    const seenLinks = new Set();
+    mergedData = allData.reduce((uniqueLinks, link) => {
+        const key = String(link.linkName || '').trim().replace(/\s+/g, '').toLowerCase();
+        if (!key || seenLinks.has(key)) return uniqueLinks;
+        seenLinks.add(key);
+        const congestionMatches = findCongestionMatches(link);
+        const congestion = congestionMatches[0] || null;
+        uniqueLinks.push({
+            ...link,
+            congestion,
+            congestionVariants: congestion
+                ? (Array.isArray(congestion.variants) ? congestion.variants : [])
+                    .concat(congestionMatches.slice(1))
+                : []
+        });
+        return uniqueLinks;
+    }, []);
     $('uploadRequired').textContent = 'Both files loaded. Analysis ready.';
     renderAll();
 }
@@ -146,6 +188,7 @@ function renderAll() {
     renderStats(mergedData);
     renderChart(mergedData);
     renderCongestionStats(mergedData);
+    renderWilayaCongestionChart(mergedData);
     // Then apply filters (which will update everything including stats/charts)
     applyFiltersAndRender();
     controlsWrap.classList.remove('hidden');
@@ -354,9 +397,200 @@ function updateCongestionChartColors() {
     congestionChartInstance.update();
 }
 
-// ============================================================
-//  FILTER AND SORT AND PAGINATE
-// ============================================================
+function renderWilayaCongestionChart(links) {
+    // Group links by wilaya and count links in each congestion range
+    const wilayaData = {};
+    links.forEach(l => {
+        if (l.congestion && l.congestion.wilaya) {
+            const wilaya = l.congestion.wilaya;
+            const util = parseFloat(l.congestion.bwUtil) || 0;
+            if (!wilayaData[wilaya]) {
+                wilayaData[wilaya] = { '00-70': 0, '70-80': 0, '80-90': 0, '90-100': 0 };
+            }
+            if (util < 70) wilayaData[wilaya]['00-70']++;
+            else if (util < 80) wilayaData[wilaya]['70-80']++;
+            else if (util < 90) wilayaData[wilaya]['80-90']++;
+            else wilayaData[wilaya]['90-100']++;
+        }
+    });
+
+    // Calculate totals per wilaya
+    const wilayaArray = Object.entries(wilayaData)
+        .map(([wilaya, data]) => ({
+            wilaya,
+            '00-70': data['00-70'],
+            '70-80': data['70-80'],
+            '80-90': data['80-90'],
+            '90-100': data['90-100'],
+            totalLinks: data['00-70'] + data['70-80'] + data['80-90'] + data['90-100'],
+            totalCongested: data['70-80'] + data['80-90'] + data['90-100']
+        }));
+
+    if (wilayaArray.length === 0) {
+        const card = $('wilayaChartCard');
+        if (card) card.classList.add('hidden');
+        return;
+    }
+
+    // Apply sorting based on current mode
+    const sortMode = wilayaChartSortMode;
+    switch (sortMode) {
+        case 'total-asc':
+            wilayaArray.sort((a, b) => a.totalLinks - b.totalLinks);
+            break;
+        case 'total-desc':
+            wilayaArray.sort((a, b) => b.totalLinks - a.totalLinks);
+            break;
+        case 'congestion-asc':
+            wilayaArray.sort((a, b) => a.totalCongested - b.totalCongested);
+            break;
+        case 'congestion-desc':
+            wilayaArray.sort((a, b) => b.totalCongested - a.totalCongested);
+            break;
+        case 'alphabetical':
+            wilayaArray.sort((a, b) => a.wilaya.localeCompare(b.wilaya));
+            break;
+        default:
+            wilayaArray.sort((a, b) => b.totalLinks - a.totalLinks);
+    }
+
+    const labels = wilayaArray.map(w => w.wilaya);
+    const data00_70 = wilayaArray.map(w => w['00-70']);
+    const data70_80 = wilayaArray.map(w => w['70-80']);
+    const data80_90 = wilayaArray.map(w => w['80-90']);
+    const data90_100 = wilayaArray.map(w => w['90-100']);
+
+    const ctx = document.getElementById('wilayaChart').getContext('2d');
+    if (wilayaChartInstance) { wilayaChartInstance.destroy(); wilayaChartInstance = null; }
+
+    const isDark = getTheme() === 'dark';
+    const gridColor = isDark ? '#2e2e44' : '#e8ecf4';
+    const textColor = isDark ? '#a8a8b8' : '#6b6b7a';
+
+    wilayaChartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: labels,
+            datasets: [
+                {
+                    label: '00%-70%',
+                    data: data00_70,
+                    backgroundColor: '#4caf50',
+                    borderRadius: [4, 0, 0, 4],
+                    borderSkipped: false,
+                },
+                {
+                    label: '70%-80%',
+                    data: data70_80,
+                    backgroundColor: '#ffc107',
+                    borderRadius: 0,
+                    borderSkipped: false,
+                },
+                {
+                    label: '80%-90%',
+                    data: data80_90,
+                    backgroundColor: '#ff9800',
+                    borderRadius: 0,
+                    borderSkipped: false,
+                },
+                {
+                    label: '90%-100%',
+                    data: data90_100,
+                    backgroundColor: '#f44336',
+                    borderRadius: [0, 4, 4, 0],
+                    borderSkipped: false,
+                }
+            ]
+        },
+        options: {
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: {
+                    display: true,
+                    position: 'top',
+                    labels: { color: textColor, font: { size: 12 }, padding: 15 }
+                },
+                tooltip: {
+                    backgroundColor: isDark ? '#1e1e2a' : '#fff',
+                    titleColor: isDark ? '#ececf0' : '#0d0d0d',
+                    bodyColor: isDark ? '#a8a8b8' : '#3d3d4a',
+                    borderColor: isDark ? '#33334a' : '#e2e6ee',
+                    borderWidth: 1,
+                    cornerRadius: 10,
+                    padding: 12,
+                    callbacks: {
+                        label: ctx => `${ctx.dataset.label}: ${ctx.parsed.x} links`
+                    }
+                },
+                datalabels: {
+                    display: false
+                }
+            },
+            scales: {
+                x: {
+                    type: 'logarithmic',
+                    stacked: true,
+                    grid: { color: gridColor, drawBorder: false },
+                    ticks: { color: textColor, font: { size: 11 } },
+                    min: 1
+                },
+                y: {
+                    stacked: true,
+                    grid: { display: false },
+                    ticks: { color: textColor, font: { size: 12 } }
+                }
+            },
+            animation: { duration: 600 },
+        },
+        plugins: [{
+            afterDatasetsDraw(chart) {
+                const { ctx, chartArea: { left, top, width, height }, scales: { x, y } } = chart;
+                ctx.font = '11px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+
+                chart.data.datasets.forEach((dataset, datasetIndex) => {
+                    const meta = chart.getDatasetMeta(datasetIndex);
+                    meta.data.forEach((datapoint, index) => {
+                        if (datapoint.x === undefined || datapoint.x === 0) return;
+
+                        const value = dataset.data[index];
+                        if (value === 0) return;
+
+                        const xPos = (datapoint.x - x.min) / (x.max - x.min) * width + left;
+                        const yPos = (datapoint.y) * (height / chart.data.labels.length) + top + height / chart.data.labels.length / 2;
+
+                        ctx.fillStyle = isDark ? '#ffffff' : '#000000';
+                        ctx.globalAlpha = 0.8;
+                        ctx.fillText(String(value), xPos, yPos);
+                        ctx.globalAlpha = 1;
+                    });
+                });
+            }
+        }]
+    });
+
+    const card = $('wilayaChartCard');
+    if (card) card.classList.remove('hidden');
+}
+
+function updateWilayaChartColors() {
+    if (!wilayaChartInstance) return;
+    const isDark = getTheme() === 'dark';
+    const gridColor = isDark ? '#2e2e44' : '#e8ecf4';
+    const textColor = isDark ? '#a8a8b8' : '#6b6b7a';
+    wilayaChartInstance.options.scales.x.grid.color = gridColor;
+    wilayaChartInstance.options.scales.x.ticks.color = textColor;
+    wilayaChartInstance.options.scales.y.ticks.color = textColor;
+    wilayaChartInstance.options.plugins.tooltip.backgroundColor = isDark ? '#1e1e2a' : '#fff';
+    wilayaChartInstance.options.plugins.tooltip.titleColor = isDark ? '#ececf0' : '#0d0d0d';
+    wilayaChartInstance.options.plugins.tooltip.bodyColor = isDark ? '#a8a8b8' : '#3d3d4a';
+    wilayaChartInstance.options.plugins.tooltip.borderColor = isDark ? '#33334a' : '#e2e6ee';
+    wilayaChartInstance.update();
+}
+
 function applyFiltersAndRender() {
     const search = searchInput.value.trim().toLowerCase();
     const wilayaVal = wilayaFilter.value;
@@ -369,9 +603,9 @@ function applyFiltersAndRender() {
     // Apply search
     if (search) {
         filtered = filtered.filter(l =>
-            l.linkName.toLowerCase().includes(search) ||
-            l.srcNE.toLowerCase().includes(search) ||
-            l.sinkNE.toLowerCase().includes(search)
+            String(l.linkName || '').toLowerCase().includes(search) ||
+            String(l.srcNE || '').toLowerCase().includes(search) ||
+            String(l.sinkNE || '').toLowerCase().includes(search)
         );
     }
     // Apply wilaya filter
@@ -402,10 +636,10 @@ function applyFiltersAndRender() {
             filtered.sort((a, b) => (a.congestion ? parseFloat(a.congestion.drop) : -1) - (b.congestion ? parseFloat(b.congestion.drop) : -1));
             break;
         case 'name-asc':
-            filtered.sort((a, b) => a.linkName.localeCompare(b.linkName));
+            filtered.sort((a, b) => String(a.linkName || '').localeCompare(String(b.linkName || '')));
             break;
         case 'name-desc':
-            filtered.sort((a, b) => b.linkName.localeCompare(a.linkName));
+            filtered.sort((a, b) => String(b.linkName || '').localeCompare(String(a.linkName || '')));
             break;
         case 'rang':
             // Sort by the rang string (e.g., [00%-70%] < [70%-80%] < [80%-90%] < [90%-100%])
@@ -551,14 +785,32 @@ function renderCards(items, totalCount) {
         let congestionHtml = '';
         if (l.congestion) {
             const util = parseFloat(l.congestion.bwUtil);
-            const utilClass = util >= 90 ? 'util-high' : (util >= 80 ? 'util-mid' : 'util-low');
+            const utilClass = util >= 90 ? 'util-critical' : (util >= 80 ? 'util-high' : (util >= 70 ? 'util-mid' : 'util-low'));
             congestionHtml = `
-                <span><i class="fas fa-arrow-up"></i> ${l.congestion.bwUtil}%</span>
+                <span class="${utilClass}"><i class="fas fa-arrow-up"></i> ${l.congestion.bwUtil}%</span>
                 <span><i class="fas fa-tachometer-alt"></i> ${l.congestion.bwKbps} kbps</span>
                 <span><i class="fas fa-exclamation-circle"></i> ${l.congestion.drop}%</span>
                 <span class="${utilClass}">${l.congestion.rang}</span>
             `;
         }
+
+        const variants = Array.isArray(l.variants) ? l.variants : [];
+        const congestionVariants = Array.isArray(l.congestionVariants) ? l.congestionVariants : [];
+        const totalRecords = 1 + variants.length + congestionVariants.length;
+        const variantsHtml = totalRecords > 1 ? `
+            <details class="merged-records">
+                <summary><i class="fas fa-layer-group"></i> ${totalRecords} records merged by link name</summary>
+                <div class="merged-record-list">
+                    <div class="merged-record primary-record"><span>Primary</span><strong>${l.srcBoard || '—'} → ${l.sinkBoard || '—'}</strong><small>${l.srcFreqMHz || '—'} / ${l.skFreqMHz || '—'} MHz</small></div>
+                    ${variants.map((variant, index) => `
+                        <div class="merged-record"><span>Record ${index + 2}</span><strong>${variant.srcBoard || '—'} → ${variant.sinkBoard || '—'}</strong><small>${variant.srcFreqMHz || '—'} / ${variant.skFreqMHz || '—'} MHz</small></div>
+                    `).join('')}
+                    ${congestionVariants.map((variant, index) => `
+                        <div class="merged-record congestion-record"><span>Congestion ${index + 1}</span><strong>${variant.bwUtil ?? '—'}% utilization · ${variant.drop ?? '—'}% drop</strong><small>${variant.bwKbps ?? '—'} kbps · ${variant.rang || '—'} · ${variant.wilaya || '—'}</small></div>
+                    `).join('')}
+                </div>
+            </details>
+        ` : '';
 
         const card = document.createElement('div');
         card.className = 'link-card';
@@ -589,6 +841,7 @@ function renderCards(items, totalCount) {
                 <span class="radio-mode"><i class="fas fa-wave-square"></i> ${radioStr}</span>
                 ${l.congestion ? `<div class="congestion-info">${congestionHtml}</div>` : ''}
             </div>
+            ${variantsHtml}
         `;
         grid.appendChild(card);
     });
@@ -730,6 +983,16 @@ freqFilter.addEventListener('change', () => { currentPage = 1; applyFiltersAndRe
 typeFilter.addEventListener('change', () => { currentPage = 1; applyFiltersAndRender(); });
 congestionFilter.addEventListener('change', () => { currentPage = 1; applyFiltersAndRender(); });
 sortSelect.addEventListener('change', () => { currentPage = 1; applyFiltersAndRender(); });
+
+// Wilaya chart sort selector
+const wilayaSortSelect = $('wilayaSortSelect');
+if (wilayaSortSelect) {
+    wilayaSortSelect.addEventListener('change', (e) => {
+        wilayaChartSortMode = e.target.value;
+        renderWilayaCongestionChart(filteredData.length > 0 ? filteredData : mergedData);
+    });
+}
+
 clearBtn.addEventListener('click', () => {
     searchInput.value = '';
     wilayaFilter.value = '';

@@ -1,4 +1,4 @@
-/* ===== CSS Variables — Red & White Theme ===== */
+﻿﻿/* ===== CSS Variables â€” Red & White Theme ===== */
 :root {
     --bg: #f5f5f5;
     --surface: #ffffff;
@@ -132,9 +132,74 @@ a { color: var(--accent); text-decoration: none; }
 .stat-item .label { font-size: 13px; color: var(--text2); margin-top: 2px; }
 .chart-wrap { position: relative; height: 260px; margin-top: 6px; }
 .chart-wrap canvas { width: 100% !important; height: 100% !important; }
+.chart-wrap-wilaya { height: 700px; }
 .freq-legend { display: flex; flex-wrap: wrap; gap: 10px 20px; margin: 12px 0 4px; }
 .freq-legend .dot { display: inline-block; width: 14px; height: 14px; border-radius: 4px; margin-right: 6px; vertical-align: middle; }
 .freq-legend .label { font-size: 13px; color: var(--text2); }
+.wilaya-chart-section {
+    list-style: none;
+    padding: 20px;
+    margin-top: 20px;
+}
+.wilaya-chart-section[open] .summary-icon i {
+    transform: rotate(180deg);
+}
+.wilaya-chart-summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    cursor: pointer;
+    user-select: none;
+    padding: 0;
+    margin: -20px -20px 20px -20px;
+    padding: 20px 20px 16px 20px;
+    border-bottom: 1px solid var(--border);
+    transition: background var(--transition);
+}
+.wilaya-chart-summary:hover {
+    background: var(--surface2);
+}
+.wilaya-chart-summary .summary-content {
+    flex: 1;
+}
+.wilaya-chart-summary .summary-content span {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    color: var(--text2);
+    margin-top: 4px;
+}
+.wilaya-chart-summary .summary-icon {
+    display: flex;
+    align-items: center;
+    color: var(--text2);
+    transition: transform var(--transition);
+    margin-left: 12px;
+}
+.wilaya-chart-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 12px;
+}
+.wilaya-chart-controls select {
+    padding: 8px 12px;
+    border: 1.5px solid var(--border);
+    border-radius: 8px;
+    font-size: 13px;
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+    transition: border-color var(--transition);
+    white-space: nowrap;
+}
+.wilaya-chart-controls select:hover {
+    border-color: var(--accent);
+}
+.wilaya-chart-body {
+    margin-top: 12px;
+}
 .search-bar {
     display: flex; flex-wrap: wrap; gap: 12px; margin: 18px 0 20px;
 }
@@ -258,7 +323,7 @@ a { color: var(--accent); text-decoration: none; }
     font-weight: 700;
 }
 .station-high::before {
-    content: "▲ ";
+    content: "\25B2 ";
     font-weight: 700;
 }
 .station-low {
@@ -266,7 +331,7 @@ a { color: var(--accent); text-decoration: none; }
     font-weight: 700;
 }
 .station-low::before {
-    content: "▼ ";
+    content: "\25BC ";
     font-weight: 700;
 }
 .link-card .card-footer {
@@ -307,11 +372,34 @@ a { color: var(--accent); text-decoration: none; }
     padding: 2px 8px;
     border-radius: 10px;
 }
-.link-card .card-footer .congestion-info .util-high { color: #d32f2f; font-weight: 600; }
-.link-card .card-footer .congestion-info .util-mid { color: #f57c00; font-weight: 600; }
-.link-card .card-footer .congestion-info .util-low { color: #388e3c; font-weight: 600; }
+.link-card .card-footer .congestion-info .util-critical { color: #b71c1c; font-weight: 600; }
+.link-card .card-footer .congestion-info .util-high { color: #f44336; font-weight: 600; }
+.link-card .card-footer .congestion-info .util-mid { color: #ff9800; font-weight: 600; }
+.link-card .card-footer .congestion-info .util-low { color: #4caf50; font-weight: 600; }
 .link-card .card-footer .pla-id { font-weight: 500; }
 .link-card .card-footer .radio-mode { font-size: 12px; color: var(--text2); }
+.merged-records {
+    margin-top: 4px;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+    font-size: 11px;
+}
+.merged-records summary {
+    color: var(--accent);
+    cursor: pointer;
+    font-weight: 700;
+    list-style: none;
+}
+.merged-records summary::-webkit-details-marker { display: none; }
+.merged-records summary::before { content: '+'; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-right: 5px; border: 1px solid currentColor; border-radius: 50%; }
+.merged-records[open] summary::before { content: 'âˆ’'; }
+.merged-record-list { display: grid; gap: 5px; margin-top: 8px; }
+.merged-record { display: grid; grid-template-columns: 70px 1fr auto; gap: 7px; align-items: center; padding: 7px 8px; border-radius: 5px; background: var(--surface2); color: var(--text2); }
+.merged-record span { font-size: 10px; font-weight: 700; text-transform: uppercase; }
+.merged-record strong { color: var(--text); font-size: 11px; }
+.merged-record small { font-size: 10px; white-space: nowrap; }
+.primary-record { border-left: 3px solid var(--accent); }
+.congestion-record { border-left: 3px solid #2f855a; }
 .empty-state { text-align: center; padding: 60px 20px; color: var(--text2); }
 .empty-state i { font-size: 56px; opacity: 0.3; margin-bottom: 16px; }
 .empty-state h3 { font-weight: 500; font-size: 18px; }
@@ -580,5 +668,7 @@ body {
     .search-bar .filter-group { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
     .search-bar .filter-group select, .search-bar .clear-btn { min-width: 0; width: 100%; }
     .card-grid { grid-template-columns: 1fr; }
+    .merged-record { grid-template-columns: 1fr; gap: 2px; }
+    .merged-record small { white-space: normal; }
     .footer .footer-content { gap: 8px 16px; font-size: 11px; }
 }
