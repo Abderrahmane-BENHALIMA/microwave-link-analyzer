@@ -5,6 +5,7 @@ A Flask web application for analyzing Huawei Microwave Link Report CSV files and
 ## Features
 
 - **Upload MLR CSV** – parse microwave link details (skips first 11 lines).
+- **Correct short MLR names** – when `Link Name` has fewer than 5 characters, build it as `Source NE Name`-`Sink NE Name` after removing spaces from both endpoint names.
 - **Upload Congestion Excel** – parse BW utilization, drop, and range statistics.
 - **Merge Data** – automatically match links by name to show utilization and drop info.
 - **Frequency Inference** – if the frequency (GHz) field is missing or set to `/` or `0`, the app automatically infers the frequency band from the **NE Frequency (MHz)** column using the ranges you specified.
@@ -29,13 +30,15 @@ A Flask web application for analyzing Huawei Microwave Link Report CSV files and
 ## Installation
 
 Create and activate a virtual environment before installing the dependencies.
+The project is tested with Python 3.14 on Windows. Use Python 3.10 or newer.
 
 ### Windows PowerShell
 
 ```bash
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 python app.py
 ```
 
@@ -46,7 +49,8 @@ If PowerShell blocks script execution, activate the environment from Command Pro
 ```bat
 python -m venv .venv
 .venv\Scripts\activate.bat
-pip install -r requirements.txt
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 python app.py
 ```
 
@@ -55,6 +59,7 @@ python app.py
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
+python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 python app.py
 ```
@@ -66,6 +71,17 @@ deactivate
 ```
 
 Open `http://localhost:5000` in your browser.
+
+### Verify the installation
+
+With the virtual environment activated, run:
+
+```bash
+python -c "import flask, pandas, openpyxl; print('Dependencies OK')"
+```
+
+Then open the local URL, upload one MLR CSV report and one congestion Excel report,
+and use **Export Excel** to create the merged workbook.
 
 ## Project Structure
 
