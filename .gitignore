@@ -1,0 +1,16 @@
+.venv/
+.venv-1/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*$py.class
+.idea/
+__pycache__/
+.venv/
+venv/
+.env
+MLR.csv
+GNE global.xlsx
+NCong.xlsx
+NLT.xlsx
+cong.xlsx

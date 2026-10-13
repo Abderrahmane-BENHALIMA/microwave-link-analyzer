@@ -8,6 +8,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
@@ -25,14 +26,22 @@
             <button class="btn btn-outline btn-icon" onclick="toggleTheme()" title="Toggle theme" aria-label="Toggle theme">
                 <i class="fas fa-moon" id="themeIcon"></i>
             </button>
-            <button class="btn btn-primary" onclick="document.getElementById('fileInputMLR').click()">
-                <i class="fas fa-upload"></i> MLR CSV
+            <button class="btn btn-primary header-upload-btn" onclick="document.getElementById('fileInputMLR').click()" title="Upload Huawei MLR CSV">
+                <i class="fas fa-file-csv"></i> Huawei MLR
             </button>
-            <input type="file" id="fileInputMLR" accept=".csv" title="Choose MLR CSV file" aria-label="Choose MLR CSV file" />
-            <button class="btn btn-primary" onclick="document.getElementById('fileInputCongestion').click()">
-                <i class="fas fa-upload"></i> Congestion XLSX
+            <button class="btn btn-primary header-upload-btn" onclick="document.getElementById('fileInputCongestion').click()" title="Upload Huawei Congestion XLSX">
+                <i class="fas fa-file-excel"></i> Huawei Congestion
             </button>
-            <input type="file" id="fileInputCongestion" accept=".xlsx,.xls" title="Choose congestion Excel file" aria-label="Choose congestion Excel file" />
+            <button class="btn btn-primary header-upload-btn" onclick="document.getElementById('fileInputNokiaLinkTable').click()" title="Upload Nokia Link Table XLSX">
+                <i class="fas fa-file-excel"></i> Nokia Links
+            </button>
+            <button class="btn btn-primary header-upload-btn" onclick="document.getElementById('fileInputNokiaCongestion').click()" title="Upload Nokia Congestion XLSX">
+                <i class="fas fa-file-excel"></i> Nokia Congestion
+            </button>
+            <input type="file" id="fileInputMLR" accept=".csv" title="Choose Huawei MLR CSV file" aria-label="Choose Huawei MLR CSV file" />
+            <input type="file" id="fileInputCongestion" accept=".xlsx,.xls" title="Choose Huawei congestion Excel file" aria-label="Choose Huawei congestion Excel file" />
+            <input type="file" id="fileInputNokiaLinkTable" accept=".xlsx,.xls" title="Choose Nokia Link Table Excel file" aria-label="Choose Nokia Link Table Excel file" />
+            <input type="file" id="fileInputNokiaCongestion" accept=".xlsx,.xls" title="Choose Nokia congestion Excel file" aria-label="Choose Nokia congestion Excel file" />
             <button class="btn btn-success" id="exportBtn">
                 <i class="fas fa-file-excel"></i> Export Excel
             </button>
@@ -45,24 +54,100 @@
             <h2>See the health of every link at a glance.</h2>
             <p class="intro-copy">Import your MLR and congestion reports to compare radio paths, identify pressure points, and prepare a clean Excel export.</p>
         </div>
-        <div class="system-status"><span class="status-dot"></span><span>Ready for analysis</span></div>
+        <div class="intro-strip-actions">
+            <button type="button" class="btn btn-outline toggle-upload-btn hidden" id="toggleUploadsBtn" title="Show or hide upload dropzones">
+                <i class="fas fa-cloud-arrow-up"></i> <span id="toggleUploadsLabel">Re-upload Reports</span> <i class="fas fa-chevron-down toggle-icon" id="toggleUploadsIcon"></i>
+            </button>
+            <div class="system-status" id="systemStatus" role="status" aria-live="polite" tabindex="0"
+                 title="No reports loaded yet — select reports to start the analysis.">
+                <span class="status-dot is-idle" id="statusDot"></span><span id="statusText">Awaiting reports</span>
+            </div>
+        </div>
     </section>
 
-    <!-- Upload Zones -->
-    <div class="upload-row">
-        <div class="card upload-zone" id="uploadZoneMLR">
-            <div class="upload-icon"><i class="fas fa-file-csv"></i></div>
-            <div class="upload-copy"><p class="upload-kicker">01 / LINK INVENTORY</p><p><strong id="mlrUploadLabel">Select MLR CSV</strong> or click to browse</p><p class="hint">Skips first 11 lines automatically</p></div>
-            <i class="fas fa-arrow-up-right-from-square upload-arrow" aria-hidden="true"></i>
+    <!-- Upload Zones Container -->
+    <div class="upload-section" id="uploadSection">
+        <div class="upload-row" id="uploadRow">
+            <div class="card upload-zone" id="uploadZoneMLR">
+                <div class="upload-icon"><i class="fas fa-file-csv"></i></div>
+                <div class="upload-copy"><p class="upload-kicker">01 / LINK INVENTORY</p><p><strong id="mlrUploadLabel">Select MLR CSV</strong> or click to browse</p><p class="hint">Skips first 11 lines automatically</p></div>
+                <i class="fas fa-arrow-up-right-from-square upload-arrow" aria-hidden="true"></i>
+            </div>
+            <div class="card upload-zone" id="uploadZoneCongestion">
+                <div class="upload-icon"><i class="fas fa-file-excel"></i></div>
+                <div class="upload-copy"><p class="upload-kicker">02 / CAPACITY REPORT</p><p><strong id="congestionUploadLabel">Select congestion file</strong> or click to browse</p><p class="hint">Supports .xlsx and .xls files</p></div>
+                <i class="fas fa-arrow-up-right-from-square upload-arrow" aria-hidden="true"></i>
+            </div>
+            <div class="card upload-zone" id="uploadZoneNokiaLinkTable">
+                <div class="upload-icon"><i class="fas fa-file-excel"></i></div>
+                <div class="upload-copy"><p class="upload-kicker">03 / NOKIA LINK INVENTORY</p><p><strong id="nokiaLinkTableUploadLabel">Select Nokia Link Table</strong> or click to browse</p><p class="hint">Reads the Link Table sheet</p></div>
+                <i class="fas fa-arrow-up-right-from-square upload-arrow" aria-hidden="true"></i>
+            </div>
+            <div class="card upload-zone" id="uploadZoneNokiaCongestion">
+                <div class="upload-icon"><i class="fas fa-file-excel"></i></div>
+                <div class="upload-copy"><p class="upload-kicker">04 / NOKIA CAPACITY REPORT</p><p><strong id="nokiaCongestionUploadLabel">Select Nokia congestion file</strong> or click to browse</p><p class="hint">Reads the NFM-P Link Table sheet</p></div>
+                <i class="fas fa-arrow-up-right-from-square upload-arrow" aria-hidden="true"></i>
+            </div>
         </div>
-        <div class="card upload-zone" id="uploadZoneCongestion">
-            <div class="upload-icon"><i class="fas fa-file-excel"></i></div>
-            <div class="upload-copy"><p class="upload-kicker">02 / CAPACITY REPORT</p><p><strong id="congestionUploadLabel">Select congestion file</strong> or click to browse</p><p class="hint">Supports .xlsx and .xls files</p></div>
-            <i class="fas fa-arrow-up-right-from-square upload-arrow" aria-hidden="true"></i>
+        <div class="upload-required" id="uploadRequired"><i class="fas fa-circle-info"></i> Select reports above to start the analysis.</div>
+        <div class="local-files-controls">
+            <span id="localFilesStatus" role="status" aria-live="polite">Files are saved only in this browser after upload.</span>
+            <button type="button" class="btn btn-outline" id="clearSavedFilesBtn">Forget saved files</button>
         </div>
     </div>
-    <div class="upload-required" id="uploadRequired"><i class="fas fa-circle-info"></i> Select both reports above to start the analysis.</div>
 
+    <nav class="view-tabs" role="tablist" aria-label="Analyzer views">
+        <button type="button" class="view-tab active" id="analysisTab" role="tab" aria-selected="true"><i class="fas fa-chart-line"></i> Link analysis</button>
+        <button type="button" class="view-tab" id="gneTab" role="tab" aria-selected="false"><i class="fas fa-diagram-project"></i> GNE paths <span class="tab-count" id="gneTabCount">Not loaded</span></button>
+    </nav>
+
+    <section class="gne-explorer hidden" id="gneExplorer" aria-labelledby="gneTab">
+        <div class="gne-heading">
+            <div><p class="eyebrow">EXPERIMENTAL / TRANSPORT ROUTING</p><h2>GNE path explorer</h2><p class="gne-description">Trace active GNE routes through the loaded link inventory.</p></div>
+            <div class="gne-upload-control">
+                <input type="file" id="gneFileInput" accept=".xlsx,.xls" />
+                <button type="button" class="btn btn-primary" id="gneUploadBtn"><i class="fas fa-file-arrow-up"></i> Upload GNE workbook</button>
+                <span id="gneUploadStatus" class="gne-upload-status">No GNE workbook loaded</span>
+            </div>
+        </div>
+        <div class="gne-controls">
+            <div class="gne-selector-grid">
+                <div class="gne-site-picker">
+                    <label class="gne-field"><span>Source site</span><div class="gne-site-input"><input type="search" id="gneSiteSearch" placeholder="Type a site code, NE name, or Wilaya" autocomplete="off" aria-controls="gneSiteOptions"><button type="button" id="gneSiteClear" class="btn btn-outline btn-icon" title="Clear selected site" aria-label="Clear selected site"><i class="fas fa-xmark"></i></button></div></label>
+                    <div class="gne-site-filters">
+                        <label class="gne-field"><span>Region</span><select id="gneSiteRegion"><option value="">All regions</option></select></label>
+                        <label class="gne-field"><span>Wilaya</span><select id="gneSiteWilaya"><option value="">All wilayas</option></select></label>
+                        <label class="gne-field"><span>Vendor</span><select id="gneSiteVendor"><option value="">All vendors</option></select></label>
+                        <label class="gne-field"><span>Frequency</span><select id="gneSiteFrequency"><option value="">All frequencies</option></select></label>
+                        <label class="gne-field"><span>Link type</span><select id="gneSiteType"><option value="">All types</option></select></label>
+                        <label class="gne-field"><span>Protection</span><select id="gneSiteProtection"><option value="">All protection</option></select></label>
+                    </div>
+                    <div class="gne-site-list-heading"><span id="gneSiteCount">Load a link inventory to browse sites</span><span>Choose a result to trace routes</span></div>
+                    <div class="gne-site-options" id="gneSiteOptions" role="listbox" aria-label="Matching network sites"></div>
+                    <select id="gneSiteSelect" class="visually-hidden" aria-hidden="true" tabindex="-1"><option value=""></option></select>
+                </div>
+                <label class="gne-field"><span>Destination GNE <small>Optional</small></span><input type="search" id="gneSearch" placeholder="Search reachable GNEs" autocomplete="off"><select id="gneSelect" aria-label="Select destination GNE"><option value="">All reachable GNEs</option></select></label>
+            </div>
+            <div class="gne-filter-heading"><span>GNE inventory filters</span><button type="button" id="gneResetFilters" class="text-button"><i class="fas fa-rotate-left"></i> Reset</button></div>
+            <div class="gne-filter-grid">
+                <label class="gne-field"><span>Vendor</span><select id="gneFilterVendor"><option value="">All vendors</option></select></label>
+                <label class="gne-field"><span>Wilaya</span><select id="gneFilterWilaya"><option value="">All wilayas</option></select></label>
+                <label class="gne-field"><span>Sites FO</span><select id="gneFilterSitesFO"><option value="">All FO sites</option></select></label>
+                <label class="gne-field"><span>FO type</span><select id="gneFilterFO"><option value="">All FO types</option></select></label>
+                <label class="gne-field"><span>Protection</span><select id="gneFilterProtection"><option value="">All protection</option></select></label>
+                <label class="gne-field"><span>MW</span><select id="gneFilterMW"><option value="">All MW types</option></select></label>
+                <label class="gne-field"><span>Remarks</span><select id="gneFilterRemarks"><option value="">All remarks</option></select></label>
+                <label class="gne-field"><span>Router</span><select id="gneFilterRouter"><option value="">All router status</option></select></label>
+            </div>
+        </div>
+        <div class="gne-results-heading"><div><p class="eyebrow">LIVE TOPOLOGY</p><h3 id="gneResultsTitle">Choose a source site</h3></div><span id="gneRouteSummary" class="gne-route-summary">Upload a GNE workbook and link inventory</span></div>
+        <div class="gne-map-wrap" id="gneMapWrap"><div class="gne-empty" id="gneEmpty"><i class="fas fa-route"></i><strong>No routes to display</strong><span>Select a source site to discover reachable GNEs.</span></div><svg id="gneMap" role="img" aria-label="Microwave link topology map"></svg></div>
+        <div class="gne-legend"><span><i class="legend-node source"></i>Source site</span><span><i class="legend-node relay"></i>Relay site</span><span><i class="legend-node destination"></i>GNE</span><span class="legend-line best">Shortest route</span><span class="legend-line efficient">Lowest utilization</span><span class="frequency-legend"><span>Frequency:</span><b class="frequency-key freq-seven">7</b><b class="frequency-key freq-dark">15</b><b class="frequency-key freq-green">18</b><b class="frequency-key freq-sky">26</b><b class="frequency-key freq-purple">38</b><b class="frequency-key freq-brown">42</b><b class="frequency-key freq-yellow">80</b></span><span class="rsl-legend">RSL: <b class="rsl-excellent">≥ −40 excellent</b> · <b class="rsl-good">−40 to −50 good</b> · <b class="rsl-fair">−50 to −60 fair</b> · <b class="rsl-weak">−60 to −70 weak</b> · <b class="rsl-poor">&lt; −70 weak</b> · <b class="rsl-na">N/A Nokia</b></span></div>
+        <div class="gne-route-list" id="gneRouteList"></div>
+        <section class="gne-link-detail hidden" id="gneLinkDetail"><div class="gne-detail-heading"><div><p class="eyebrow">SELECTED LINK</p><h3 id="gneDetailTitle">Link details</h3></div><button type="button" class="btn btn-outline btn-icon" id="gneCloseDetail" title="Close link details" aria-label="Close link details"><i class="fas fa-xmark"></i></button></div><div class="card-grid" id="gneDetailCard"></div></section>
+    </section>
+
+    <div id="analysisView">
     <!-- Stats -->
     <div class="stats-row hidden" id="statsRow">
         <div class="stat-item"><div class="num" id="statLinks">0</div><div class="label">Total Links</div></div>
@@ -84,6 +169,7 @@
     <div class="card hidden" id="congestionCard">
         <div class="card-title"><div><p class="eyebrow">CAPACITY PRESSURE</p><span><i class="fas fa-exclamation-triangle"></i> Congestion summary</span></div><span class="chart-note">Utilization bands</span></div>
         <div class="stats-row" id="congestionStats">
+            <div class="stat-item"><div class="num" id="congNA">0</div><div class="label">No Traffic</div></div>
             <div class="stat-item"><div class="num" id="cong00">0</div><div class="label">00%-70%</div></div>
             <div class="stat-item"><div class="num" id="cong70">0</div><div class="label">70%-80%</div></div>
             <div class="stat-item"><div class="num" id="cong80">0</div><div class="label">80%-90%</div></div>
@@ -94,6 +180,38 @@
     </div>
     </div>
 
+    <!-- Wilayas Congestion Chart (Expandable) -->
+    <details class="card wilaya-chart-section hidden" id="wilayaChartCard" open>
+        <summary class="wilaya-chart-summary">
+            <div class="summary-content">
+                <p class="eyebrow">WILAYA DISTRIBUTION</p>
+                <span><i class="fas fa-chart-bar"></i> Links by BW utilization range</span>
+            </div>
+            <div class="wilaya-chart-controls">
+                <select id="regionChartFilter" title="Filter by region" aria-label="Filter by region">
+                    <option value="">All Regions</option>
+                    <option value="West">West</option>
+                    <option value="Center">Center</option>
+                    <option value="East">East</option>
+                </select>
+                <select id="wilayaSortSelect" title="Sort wilaya chart" aria-label="Sort wilaya chart">
+                    <option value="total-desc">Total Links (High→Low)</option>
+                    <option value="total-asc">Total Links (Low→High)</option>
+                    <option value="congestion-desc">Total Congestion (High→Low)</option>
+                    <option value="congestion-asc">Total Congestion (Low→High)</option>
+                    <option value="alphabetical">Alphabetical (A→Z)</option>
+                </select>
+                <button type="button" class="btn btn-outline scale-toggle-btn" id="wilayaScaleToggleBtn" title="Toggle chart scale">
+                    <i class="fas fa-chart-bar" id="wilayaScaleIcon"></i> <span id="wilayaScaleLabel">Linear Scale</span>
+                </button>
+            </div>
+            <span class="summary-icon"><i class="fas fa-chevron-down"></i></span>
+        </summary>
+        <div class="wilaya-chart-body">
+            <div class="chart-wrap chart-wrap-wilaya"><canvas id="wilayaChart"></canvas></div>
+        </div>
+    </details>
+
     <!-- Controls -->
     <div class="hidden" id="controlsWrap">
         <div class="controls-heading"><div><p class="eyebrow">LINK EXPLORER</p><h2>Inspect network paths</h2></div><span class="controls-hint"><i class="fas fa-sliders"></i> Refine the view</span></div>
@@ -103,20 +221,57 @@
                 <input type="text" id="searchInput" placeholder="Search by Link Name, Site Code, or NE Name..." />
             </div>
             <div class="filter-group">
-                <select id="wilayaFilter" title="Filter by Wilaya" aria-label="Filter by Wilaya"><option value="">All Wilayas</option></select>
+                <select id="regionFilter" title="Filter by region" aria-label="Filter by region">
+                    <option value="">All Regions</option>
+                    <option value="West">West</option>
+                    <option value="Center">Center</option>
+                    <option value="East">East</option>
+                </select>
+                <div class="custom-multiselect" id="wilayaMultiselect">
+                    <button type="button" class="multiselect-btn" id="wilayaDropdownBtn" aria-haspopup="true" aria-expanded="false" title="Filter by Wilayas">
+                        <span class="multiselect-label" id="wilayaDropdownLabel">All Wilayas</span>
+                        <i class="fas fa-chevron-down multiselect-chevron"></i>
+                    </button>
+                    <div class="multiselect-dropdown hidden" id="wilayaDropdownMenu">
+                        <div class="multiselect-header">
+                            <div class="multiselect-search-wrap">
+                                <i class="fas fa-search"></i>
+                                <input type="text" id="wilayaSearchInput" placeholder="Search Wilaya..." autocomplete="off" />
+                            </div>
+                            <div class="multiselect-actions">
+                                <button type="button" class="multiselect-action-btn" id="wilayaSelectAllBtn">Select All</button>
+                                <button type="button" class="multiselect-action-btn" id="wilayaClearAllBtn">Clear</button>
+                            </div>
+                        </div>
+                        <div class="multiselect-options" id="wilayaOptionsList"></div>
+                    </div>
+                </div>
+                <select id="vendorFilter" title="Filter by vendor" aria-label="Filter by vendor"><option value="">All Vendors</option></select>
                 <select id="freqFilter" title="Filter by frequency" aria-label="Filter by frequency"><option value="">All Frequencies</option></select>
                 <select id="typeFilter" title="Filter by link type" aria-label="Filter by link type">
                     <option value="">All Types</option>
                     <option value="PLA">PLA</option>
                     <option value="Port">Port</option>
                 </select>
-                <select id="congestionFilter" title="Filter by congestion" aria-label="Filter by congestion">
-                    <option value="">All Congestion</option>
-                    <option value="[00%-70%]">00%-70%</option>
-                    <option value="[70%-80%]">70%-80%</option>
-                    <option value="[80%-90%]">80%-90%</option>
-                    <option value="[90%-100%]">90%-100%</option>
-                </select>
+                <label class="checkbox-filter" title="Show only links with frequency or channel spacing mismatches">
+                    <input type="checkbox" id="mismatchFilter" />
+                    <span>Mismatches only</span>
+                </label>
+                <div class="custom-multiselect" id="congestionMultiselect">
+                    <button type="button" class="multiselect-btn" id="congestionDropdownBtn" aria-haspopup="true" aria-expanded="false" title="Filter by Congestion">
+                        <span class="multiselect-label" id="congestionDropdownLabel">All Congestion</span>
+                        <i class="fas fa-chevron-down multiselect-chevron"></i>
+                    </button>
+                    <div class="multiselect-dropdown hidden" id="congestionDropdownMenu">
+                        <div class="multiselect-header">
+                            <div class="multiselect-actions">
+                                <button type="button" class="multiselect-action-btn" id="congestionSelectAllBtn">Select All</button>
+                                <button type="button" class="multiselect-action-btn" id="congestionClearAllBtn">Clear</button>
+                            </div>
+                        </div>
+                        <div class="multiselect-options" id="congestionOptionsList"></div>
+                    </div>
+                </div>
                 <select id="sortSelect" title="Sort links" aria-label="Sort links">
                     <option value="bwUtil-desc">BW Utilization (High→Low)</option>
                     <option value="bwUtil-asc">BW Utilization (Low→High)</option>
@@ -132,19 +287,36 @@
         <div class="filter-pills" id="filterPills"></div>
     </div>
 
-    <!-- Link Cards -->
+    <!-- Link Cards & Table -->
     <div class="card hidden" id="cardContainer">
         <div class="results-heading">
             <span class="card-title"><div><p class="eyebrow">LIVE RESULTS</p><span><i class="fas fa-link"></i> Link inventory <span id="resultCount" class="text-muted result-count"></span></span></div></span>
-            <span class="text-muted"><i class="fas fa-triangle-exclamation"></i> Frequency mismatches highlighted</span>
+            <div class="results-actions">
+                <div class="view-toggle" id="viewToggle" role="group" aria-label="View mode">
+                    <button type="button" class="view-btn active" id="cardViewBtn" title="Card View" aria-label="Card View"><i class="fas fa-th-large"></i> Cards</button>
+                    <button type="button" class="view-btn" id="tableViewBtn" title="List / Table View" aria-label="List / Table View"><i class="fas fa-table-list"></i> Table</button>
+                </div>
+                <span class="text-muted"><i class="fas fa-triangle-exclamation"></i> Frequency mismatches highlighted</span>
+            </div>
         </div>
         <div class="card-grid" id="cardGrid"></div>
+        <div class="table-wrap hidden" id="tableWrap">
+            <div class="table-responsive">
+                <table class="links-table" id="linksTable">
+                    <thead><tr><th class="th-expand"></th><th>Link Name</th><th>Vendor</th><th>Wilaya</th><th>Band</th><th>Frequency (MHz)</th><th>Protection</th><th>Type</th><th>Capacity</th><th>Tx / Rx Power</th><th>Radio Mode</th><th>BW Util</th><th>Drop</th><th>Rang</th></tr></thead>
+                    <tbody id="linksTableBody"></tbody>
+                </table>
+            </div>
+        </div>
         <div id="pagination" class="pagination-controls"></div>
         <div id="cardEmpty" class="empty-state hidden">
             <i class="fas fa-inbox"></i><h3>No matching links</h3><p>Try adjusting your search or filters</p>
         </div>
     </div>
 
+        </div>
+
+        <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="false"></div>
     <div class="toast" id="toast"></div>
 
     <footer class="footer">
@@ -156,6 +328,6 @@
         </div>
     </footer>
 </div>
-<script src="{{ url_for('static', filename='js/app.js') }}"></script>
+<script src="{{ url_for('static', filename='js/app.js', v=3) }}"></script>
 </body>
 </html>
