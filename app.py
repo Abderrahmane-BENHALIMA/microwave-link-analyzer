@@ -3,6 +3,9 @@ Flask web app for Huawei Microwave Link Report analysis with congestion data.
 """
 
 import os
+import secrets
+import threading
+import time
 from io import BytesIO
 
 import pandas as pd
@@ -27,6 +30,35 @@ def create_app() -> Flask:
         MAX_CONTENT_LENGTH=16 * 1024 * 1024,
         DEBUG=os.environ.get("FLASK_DEBUG", "0") == "1",
     )
+    # Keep uploaded analysis data server-side; the browser sends only an opaque
+    # key and source site for route lookups.
+    route_sessions = {}
+    route_sessions_lock = threading.Lock()
+
+    def save_route_session(links, gnes):
+        now = time.monotonic()
+        with route_sessions_lock:
+            expired = [key for key, value in route_sessions.items() if now - value['updated'] > 3600]
+            for key in expired:
+                route_sessions.pop(key, None)
+            token = secrets.token_urlsafe(24)
+            if len(route_sessions) >= 100:
+                oldest = min(route_sessions, key=lambda key: route_sessions[key]['updated'])
+                route_sessions.pop(oldest, None)
+            compact_links = [{
+                'gneIndex': index,
+                'linkName': link.get('linkName'),
+                'srcNE': link.get('srcNE'),
+                'sinkNE': link.get('sinkNE'),
+                'srcRx': link.get('srcRx'),
+                'skRx': link.get('skRx'),
+                'freqKey': link.get('freqKey'),
+                'vendor': link.get('vendor'),
+                'protection': link.get('protection') or link.get('nokiaConfig'),
+                'congestion': ({'bwUtil': (link.get('congestion') or {}).get('bwUtil'), 'isDefault': (link.get('congestion') or {}).get('isDefault')} if link.get('congestion') else None),
+            } for index, link in enumerate(links)]
+            route_sessions[token] = {'links': compact_links, 'gnes': gnes, 'updated': now}
+        return token
 
     @app.route('/')
     def index():
@@ -121,11 +153,22 @@ def create_app() -> Flask:
         if not file.filename.lower().endswith(('.xlsx', '.xls')):
             return jsonify({'error': 'File must be Excel (.xlsx or .xls)'}), 400
         try:
-            return jsonify(parse_gne_in_service_excel(file.read()))
+            gnes = parse_gne_in_service_excel(file.read())
+            return jsonify(gnes)
         except ImportError as e:
             return jsonify({'error': str(e)}), 500
         except Exception as e:
             return jsonify({'error': str(e)}), 400
+
+    @app.route('/route_session', methods=['POST'])
+    def create_route_session():
+        """Store current browser link inventory and GNE records for path queries."""
+        payload = request.get_json(silent=True) or {}
+        links = payload.get('links') or []
+        gnes = payload.get('gnes') or []
+        if not links or not gnes:
+            return jsonify({'error': 'Load link inventory and GNE data first'}), 400
+        return jsonify({'routeSession': save_route_session(links, gnes)})
 
     @app.route('/gne_paths', methods=['POST'])
     def gne_paths():
@@ -134,9 +177,21 @@ def create_app() -> Flask:
         if not payload.get('siteCode'):
             return jsonify({'error': 'Select a source site'}), 400
         try:
+            token = payload.get('routeSession')
+            if token:
+                with route_sessions_lock:
+                    session = route_sessions.get(token)
+                    if session:
+                        session['updated'] = time.monotonic()
+                if not session:
+                    return jsonify({'error': 'Route session expired. Reload the link and GNE data.'}), 410
+                links, gnes = session['links'], session['gnes']
+            else:
+                # Backwards compatible fallback for clients without session support.
+                links, gnes = payload.get('links') or [], payload.get('gnes') or []
             routes = find_gne_routes(
-                payload.get('links') or [],
-                payload.get('gnes') or [],
+                links,
+                gnes,
                 payload['siteCode'],
                 payload.get('selectedGne') or '',
             )

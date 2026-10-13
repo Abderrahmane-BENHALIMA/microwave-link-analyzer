@@ -6,7 +6,11 @@ and Congestion Excel file.
 import pandas as pd
 import re
 import csv
+import os
 from io import StringIO, BytesIO
+
+_WILAYA_CODES_CACHE = {}
+_WILAYA_MAP_CACHE = None
 
 # Try to import openpyxl – will raise ImportError if missing
 try:
@@ -185,12 +189,17 @@ def normalize_short_link_name(link_name, source_ne, sink_ne):
 
 def load_wilayas_mapping():
     """Load Wilayas.csv and create a Site Code -> Wilaya mapping."""
+    global _WILAYA_MAP_CACHE
+    if _WILAYA_MAP_CACHE is not None:
+        return _WILAYA_MAP_CACHE
     try:
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        wilaya_path = os.path.join(base_dir, 'Wilayas.csv')
         # Try UTF-8 first, then fallback to ISO-8859-1 for French accents
         try:
-            df_wilayas = pd.read_csv('Wilayas.csv', encoding='utf-8')
+            df_wilayas = pd.read_csv(wilaya_path, encoding='utf-8')
         except UnicodeDecodeError:
-            df_wilayas = pd.read_csv('Wilayas.csv', encoding='iso-8859-1')
+            df_wilayas = pd.read_csv(wilaya_path, encoding='iso-8859-1')
         
         # Create mapping from Site Code (2nd column) to Wilaya (3rd column)
         wilayas_map = {}
@@ -199,6 +208,7 @@ def load_wilayas_mapping():
             wilaya = normalize_wilaya_name(str(row.get('Wilaya', '')).strip())
             if site_code and wilaya and wilaya != '—':
                 wilayas_map[site_code] = wilaya
+        _WILAYA_MAP_CACHE = wilayas_map
         return wilayas_map
     except Exception as e:
         print(f"Warning: Could not load Wilayas.csv: {e}")
@@ -221,8 +231,12 @@ def get_wilaya_from_link_name(link_name, wilayas_map):
         if code in wilayas_map:
             return wilayas_map[code]
 
-    # Sort site codes by length (longest first) to match longer codes first
-    sorted_codes = sorted(wilayas_map.keys(), key=len, reverse=True)
+    # Cache the ordered keys for the common shared map; avoid sorting per link.
+    cache_key = frozenset(wilayas_map.keys())
+    sorted_codes = _WILAYA_CODES_CACHE.get(cache_key)
+    if sorted_codes is None:
+        sorted_codes = sorted(cache_key, key=len, reverse=True)
+        _WILAYA_CODES_CACHE[cache_key] = sorted_codes
     
     # First pass: check if link name starts with site code
     for site_code in sorted_codes:
@@ -571,36 +585,43 @@ def find_gne_routes(links, gnes, site_code, selected_gne=''):
     gne_nodes = set().union(*(alias_nodes.get(alias, set()) for alias in gne_aliases)) if gne_aliases else set()
 
     # BFS to find shortest distances to all nodes
-    distances = {start: 0 for start in start_nodes}
-    queue = list(start_nodes)
-    for node in queue:
-        if node in gne_nodes and node not in start_nodes:
-            continue
-        for neighbor, _ in adjacency.get(node, []):
-            if neighbor not in distances:
-                distances[neighbor] = distances[node] + 1
-                queue.append(neighbor)
+    def breadth_first_distances(origins, blocked_gnes=False):
+        result = {origin: 0 for origin in origins}
+        pending = list(origins)
+        for node in pending:
+            if blocked_gnes and node in gne_nodes and node not in origins:
+                continue
+            for neighbor, _ in adjacency.get(node, []):
+                if neighbor not in result:
+                    result[neighbor] = result[node] + 1
+                    pending.append(neighbor)
+        return result
 
-    def dfs_find_paths(current, target, path, visited, max_extra_hops=2):
-        """Find all paths from current to target within max_extra_hops of shortest."""
+    distances = breadth_first_distances(start_nodes, blocked_gnes=True)
+
+    def dfs_find_paths(current, target, path, visited, max_depth, max_paths=64, start=None):
+        """Enumerate simple paths, optionally stopping at a defensive path cap."""
         if current == target:
             return [list(path)]
-        
-        shortest_dist = distances.get(target, float('inf'))
-        current_dist = distances.get(current, float('inf'))
-        
-        if current_dist > shortest_dist + max_extra_hops:
+        if len(path) - 1 >= max_depth:
             return []
-        
+        # Distance-to-target lower bounds prune branches that cannot reach within
+        # the permitted hop count. The reverse distance cache is built per target.
+        remaining = target_distances.get(current, float('inf'))
+        if distances.get(current, float('inf')) + remaining > max_depth:
+            return []
         all_paths = []
         for neighbor, edge in adjacency.get(current, []):
-            if neighbor not in visited:
-                visited.add(neighbor)
-                path.append((neighbor, edge))
-                all_paths.extend(dfs_find_paths(neighbor, target, path, visited, max_extra_hops))
-                path.pop()
-                visited.remove(neighbor)
-        return all_paths
+            if neighbor in visited or (neighbor in gne_nodes and neighbor not in start_nodes and neighbor != target):
+                continue
+            visited.add(neighbor)
+            path.append((neighbor, edge))
+            all_paths.extend(dfs_find_paths(neighbor, target, path, visited, max_depth, max_paths, start))
+            path.pop()
+            visited.remove(neighbor)
+            if max_paths is not None and len(all_paths) >= max_paths:
+                break
+        return all_paths if max_paths is None else all_paths[:max_paths]
 
     routes = []
     selected_aliases = set(_network_site_aliases(selected_gne)) if selected_gne else set()
@@ -620,10 +641,15 @@ def find_gne_routes(links, gnes, site_code, selected_gne=''):
         # Find paths to all reachable target nodes for this GNE
         all_gne_paths = []
         for target in reachable:
+            target_distances = breadth_first_distances({target})
             for start in start_nodes:
                 visited = {start}
-                paths = dfs_find_paths(start, target, [(start, None)], visited, max_extra_hops=2)
-                all_gne_paths.extend(paths)
+                paths = dfs_find_paths(start, target, [(start, None)], visited, distances.get(target, float('inf')), max_paths=64, start=start)
+                all_gne_paths.extend(paths[:max(0, 64 - len(all_gne_paths))])
+                if len(all_gne_paths) >= 64:
+                    break
+            if len(all_gne_paths) >= 64:
+                break
         
         # Deduplicate paths by node sequence
         unique_paths = []
