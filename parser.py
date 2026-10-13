@@ -5,6 +5,7 @@ and Congestion Excel file.
 
 import pandas as pd
 import re
+import csv
 from io import StringIO, BytesIO
 
 # Try to import openpyxl – will raise ImportError if missing
@@ -37,12 +38,25 @@ def parse_radio_mode(val):
     s = str(val)
     e1m = re.search(r'(\d+)E1', s)
     bwm = re.search(r'(\d+)\s*MHz', s)
-    modm = re.search(r'(\d+)(?:QAM|QAMLight)', s)
+    # Match both QAM and PSK modulations (e.g.,QPSK,BPSK, 1024QAM, 8PSK, 16QAM, 32QAM, etc.)
+    modm = re.search(r'(\d*(?:QAMLight|QAM|QPSK|BPSK|PSK))', s, re.IGNORECASE)
     return {
         'e1': int(e1m.group(1)) if e1m else None,
         'bw': int(bwm.group(1)) if bwm else None,
         'mod': modm.group(0) if modm else None,
     }
+
+
+def normalize_ota_cs(value):
+    """Map MLR CS variants to the canonical OTA frequency-plan CS."""
+    try:
+        spacing = float(value)
+    except (TypeError, ValueError):
+        return value
+    for variant, canonical in ((27.5, 28.0), (55.0, 56.0), (110.0, 112.0)):
+        if abs(spacing - variant) <= 0.1:
+            return canonical
+    return spacing
 
 def get_freq_key(val):
     """
@@ -60,6 +74,9 @@ def get_freq_key(val):
     except ValueError:
         return None
 
+    # Nokia sometimes labels 25 GHz links as 25 GHz while the operational band is 26 GHz.
+    if num == 25:
+        return '26'
     # Exact match for 81 (E-band)
     if num == 81:
         return '81'
@@ -103,10 +120,29 @@ def infer_freq_from_mhz(val):
         return None
 
 def get_pla_type(row):
-    """Determine if link is PLA or Port based on PLA Type columns."""
-    s_type = row.get('Source PLA Type', '') or ''
-    sk_type = row.get('Sink PLA Type', '') or ''
-    if s_type in ('PLA', 'S-EPLA') or sk_type in ('PLA', 'S-EPLA'):
+    """Determine if link is PLA or Port based on PLA ID and PLA Type columns."""
+    s_pla_id = str(row.get('Source PLA ID', '') or '').strip()
+    sk_pla_id = str(row.get('Sink PLA ID', '') or '').strip()
+    s_type = str(row.get('Source PLA Type', '') or '').strip()
+    sk_type = str(row.get('Sink PLA Type', '') or '').strip()
+    
+    # Valid PLA types
+    pla_types = {'PLA', 'S-EPLA', 'EPLA', 'S-EPLA Slave', 'Cascade PLA'}
+    
+    # Check if any PLA Type column has a valid PLA type
+    has_pla_type = s_type in pla_types or sk_type in pla_types
+    
+    # Check if any PLA ID column has data (not empty, not '/') and contains a number
+    def has_valid_pla_id(pla_id):
+        if not pla_id or pla_id == '/' or pla_id == '—':
+            return False
+        # Check if it contains at least one digit
+        return any(c.isdigit() for c in pla_id)
+    
+    has_pla_id = has_valid_pla_id(s_pla_id) or has_valid_pla_id(sk_pla_id)
+    
+    # If at least one PLA Type is valid OR at least one PLA ID has data with a number, it's PLA
+    if has_pla_type or has_pla_id:
         return 'PLA'
     return 'Port'
 
@@ -115,20 +151,214 @@ def get_pla_id(row):
     sk = row.get('Sink PLA ID', '') or ''
     return src or sk or '—'
 
+def normalize_wilaya_name(value):
+    """Normalize common Nokia wilaya aliases to the canonical names in Wilayas.csv."""
+    if value is None or pd.isna(value):
+        return '—'
+    label = str(value).strip()
+    if not label:
+        return '—'
+    normalized = re.sub(r'[._]+', ' ', label).casefold()
+    normalized = re.sub(r'\s+', ' ', normalized).strip()
+    aliases = {
+        'b b arreridj': 'Bordj Bou Arreridj',
+        'b b arriveridj': 'Bordj Bou Arreridj',
+        'bordj bou arreridj': 'Bordj Bou Arreridj',
+        'bordj bou arriveridj': 'Bordj Bou Arreridj',
+        'o e bouaghi': 'Oum El Bouaghi',
+        'oe bouaghi': 'Oum El Bouaghi',
+        'oum el bouaghi': 'Oum El Bouaghi',
+        'bejaea': 'Bejaia',
+    }
+    return aliases.get(normalized, label)
+
+def normalize_short_link_name(link_name, source_ne, sink_ne):
+    """Build the report link name from endpoint names when the source name is too short."""
+    link_name = re.sub(r'\s+', '', str(link_name or '').strip())
+    if len(link_name) >= 5:
+        return link_name
+    source_name = re.sub(r'\s+', '', str(source_ne or '').strip())
+    sink_name = re.sub(r'\s+', '', str(sink_ne or '').strip())
+    if source_name and sink_name:
+        return f'{source_name}-{sink_name}'
+    return link_name
+
+def load_wilayas_mapping():
+    """Load Wilayas.csv and create a Site Code -> Wilaya mapping."""
+    try:
+        # Try UTF-8 first, then fallback to ISO-8859-1 for French accents
+        try:
+            df_wilayas = pd.read_csv('Wilayas.csv', encoding='utf-8')
+        except UnicodeDecodeError:
+            df_wilayas = pd.read_csv('Wilayas.csv', encoding='iso-8859-1')
+        
+        # Create mapping from Site Code (2nd column) to Wilaya (3rd column)
+        wilayas_map = {}
+        for _, row in df_wilayas.iterrows():
+            site_code = str(row.get('Site Code', '')).strip().upper()
+            wilaya = normalize_wilaya_name(str(row.get('Wilaya', '')).strip())
+            if site_code and wilaya and wilaya != '—':
+                wilayas_map[site_code] = wilaya
+        return wilayas_map
+    except Exception as e:
+        print(f"Warning: Could not load Wilayas.csv: {e}")
+        return {}
+
+def get_wilaya_from_link_name(link_name, wilayas_map):
+    """
+    Find wilaya by checking if link name starts with any Site Code (case-insensitive)
+    or contains region codes (O/A/C + 2-digit Wilaya number like 'A01', 'A16', 'O31', 'C25').
+    """
+    if not link_name or not wilayas_map:
+        return None
+    
+    link_name_upper = str(link_name).upper().strip()
+
+    # Direct regex search for standard Algerian site code prefix: [OAC] followed by 2 digits
+    m = re.search(r'([OAC]\d{2})', link_name_upper)
+    if m:
+        code = m.group(1)
+        if code in wilayas_map:
+            return wilayas_map[code]
+
+    # Sort site codes by length (longest first) to match longer codes first
+    sorted_codes = sorted(wilayas_map.keys(), key=len, reverse=True)
+    
+    # First pass: check if link name starts with site code
+    for site_code in sorted_codes:
+        if link_name_upper.startswith(site_code):
+            return wilayas_map[site_code]
+    
+    # Second pass: check if link name contains site code
+    for site_code in sorted_codes:
+        if site_code in link_name_upper:
+            return wilayas_map[site_code]
+    
+    return None
+
+def merge_variant_data(main_record, variants):
+    """Merge data from variant records into the main record to fill missing fields."""
+    if not variants:
+        return main_record
+    
+    # Fields that should be merged from variants if missing in main record
+    merge_fields = [
+        'srcNE', 'srcBoard', 'sinkNE', 'sinkBoard',
+        'level', 'levelRaw', 'srcFreq', 'skFreq', 'freqKey',
+        'srcEquip', 'skEquip', 'srcStation', 'skStation',
+        'srcFreqMHz', 'skFreqMHz', 'srcOduFreqRange', 'skOduFreqRange',
+        'srcXPICPolarization', 'skXPICPolarization',
+        'srcTx', 'skTx', 'srcRx', 'skRx',
+        'srcGuarE1', 'skGuarE1',
+        'srcPLAId', 'skPLAId', 'srcPLAType', 'skPLAType',
+    ]
+    
+    # Merge simple fields
+    for field in merge_fields:
+        main_value = main_record.get(field)
+        if main_value is None or main_value == '' or main_value == '—' or main_value == '/':
+            for variant in variants:
+                variant_value = variant.get(field)
+                if variant_value is not None and variant_value != '' and variant_value != '—' and variant_value != '/':
+                    main_record[field] = variant_value
+                    break
+    
+    # Merge nested radio mode dictionaries
+    for radio_key in ['srcRadio', 'skRadio']:
+        main_radio = main_record.get(radio_key, {})
+        if not isinstance(main_radio, dict):
+            main_radio = {}
+        
+        for variant in variants:
+            variant_radio = variant.get(radio_key, {})
+            if isinstance(variant_radio, dict):
+                for sub_key in ['e1', 'bw', 'mod']:
+                    if (main_radio.get(sub_key) is None or main_radio.get(sub_key) == '') and \
+                       variant_radio.get(sub_key) is not None and variant_radio.get(sub_key) != '':
+                        main_radio[sub_key] = variant_radio[sub_key]
+        
+        main_record[radio_key] = main_radio
+    
+    return main_record
+
+def deduplicate_by_link_name(records):
+    """Keep one record per link name and retain duplicate rows as variants."""
+    unique_records = []
+    records_by_name = {}
+    for record in records:
+        link_name = re.sub(r'\s+', '', str(record.get('linkName', '') or '').strip())
+        if not link_name:
+            continue
+        normalized_name = link_name.casefold()
+        record['linkName'] = link_name
+        if normalized_name not in records_by_name:
+            record['variants'] = []
+            records_by_name[normalized_name] = record
+            unique_records.append(record)
+        else:
+            records_by_name[normalized_name]['variants'].append(record)
+
+    for record in unique_records:
+        # Merge data from variants before calculating protection
+        merge_variant_data(record, record.get('variants', []))
+        
+        count = 1 + len(record.get('variants', []))
+        if record.get('vendor') == 'Nokia' and record.get('nokiaConfig'):
+            record['protection'] = record['nokiaConfig']
+        elif not record.get('protection'):
+            record['protection'] = f"{count}+0"
+
+    return unique_records
+
+def detect_mlr_delimiter(csv_text):
+    """Return the most likely separator for a Huawei MLR export."""
+    sample = (csv_text or '')[:4096]
+    if '\t' in sample and ',' not in sample:
+        return '\t'
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=',;\t|')
+        return dialect.delimiter
+    except csv.Error:
+        if '\t' in sample:
+            return '\t'
+        if ';' in sample:
+            return ';'
+        return ','
+
+
+def find_mlr_header_row(csv_text):
+    """Find the first row containing the canonical Huawei MLR header columns."""
+    for index, line in enumerate((csv_text or '').splitlines()):
+        if 'Link Name' in line and 'Source NE Name' in line and 'Sink NE Name' in line:
+            return index
+    return 11
+
+
+def normalize_column_name(name):
+    """Normalize column names by stripping BOM/extra spaces and collapsing whitespace."""
+    if name is None:
+        return ''
+    value = str(name).replace('\ufeff', '').strip()
+    return re.sub(r'\s+', ' ', value)
+
+
 def parse_csv_to_links(csv_text):
-    """
-    Parse the CSV text and return a list of link dictionaries.
-    Skips the first 11 rows (info header), then uses the next row as column header.
-    """
-    # Skip first 11 lines, then read the header
+    """Parse the CSV text and return a list of link dictionaries."""
+    delimiter = detect_mlr_delimiter(csv_text)
+    start_row = find_mlr_header_row(csv_text)
+
     df = pd.read_csv(
         StringIO(csv_text),
-        skiprows=11,
+        sep=delimiter,
+        skiprows=start_row,
         header=0,
         dtype=str,
         keep_default_na=False,
         engine='python'
     )
+
+    if df.columns is not None:
+        df.columns = [normalize_column_name(col) for col in df.columns]
 
     # Ensure required columns exist (some may be missing in sample)
     required = ['Link Name', 'Source NE Name', 'Source Board', 'Sink NE Name',
@@ -146,6 +376,7 @@ def parse_csv_to_links(csv_text):
         if col not in df.columns:
             df[col] = ''
 
+    wilayas_map = load_wilayas_mapping()
     links = []
     for _, row in df.iterrows():
         src_freq = row.get('Source Frequency(GHz)', '') or ''
@@ -155,17 +386,40 @@ def parse_csv_to_links(csv_text):
         src_radio = parse_radio_mode(row.get('Source NE Radio Work Mode'))
         sk_radio = parse_radio_mode(row.get('Sink NE Radio Work Mode'))
 
-        # Determine frequency key: first try the GHz fields, then fallback to NE Frequency (MHz)
+        source_odu_range = row.get('Source ODU Frequency Range(MHz)', '') or ''
+        sink_odu_range = row.get('Sink ODU Frequency Range(MHz)', '') or ''
+        source_freq_mhz, sink_freq_mhz = resolve_link_frequency_pair(
+            row.get('Source NE Frequency (MHz)', ''),
+            row.get('Sink NE Frequency (MHz)', ''),
+            source_odu_range,
+            sink_odu_range,
+        )
+
+        # Determine frequency key: first try the GHz fields, then resolved MHz values.
         freqKey = get_freq_key(src_freq) or get_freq_key(sk_freq)
         if freqKey is None:
-            freqKey = infer_freq_from_mhz(row.get('Source NE Frequency (MHz)')) or \
-                      infer_freq_from_mhz(row.get('Sink NE Frequency (MHz)'))
+            freqKey = infer_freq_from_mhz(source_freq_mhz) or infer_freq_from_mhz(sink_freq_mhz)
 
+        source_ne = row.get('Source NE Name', '—')
+        sink_ne = row.get('Sink NE Name', '—')
+        link_name = (normalize_short_link_name(row.get('Link Name', ''), source_ne, sink_ne) or '—').replace(' ', '')
+        wilaya = get_wilaya_from_link_name(link_name, wilayas_map) or \
+                 get_wilaya_from_link_name(source_ne, wilayas_map) or \
+                 get_wilaya_from_link_name(sink_ne, wilayas_map) or '—'
+        wilaya = normalize_wilaya_name(wilaya)
+        source_station, sink_station = resolve_station_types(
+            row.get('Source Station Type', ''),
+            row.get('Sink Station Type', ''),
+            source_freq_mhz,
+            sink_freq_mhz,
+        )
         link = {
-            'linkName': row.get('Link Name', '—'),
-            'srcNE': row.get('Source NE Name', '—'),
+            'vendor': 'Huawei',
+            'linkName': link_name,
+            'wilaya': wilaya,
+            'srcNE': source_ne,
             'srcBoard': row.get('Source Board', '—'),
-            'sinkNE': row.get('Sink NE Name', '—'),
+            'sinkNE': sink_ne,
             'sinkBoard': row.get('Sink Board', '—'),
             'level': extract_level(row.get('Level')),
             'levelRaw': row.get('Level', '—'),
@@ -175,10 +429,12 @@ def parse_csv_to_links(csv_text):
             'freqMismatch': freq_mismatch,
             'srcEquip': row.get('Source Equipment Information', '—'),
             'skEquip': row.get('Sink Equipment Information', '—'),
-            'srcStation': row.get('Source Station Type', '—'),
-            'skStation': row.get('Sink Station Type', '—'),
-            'srcFreqMHz': row.get('Source NE Frequency (MHz)', '—'),
-            'skFreqMHz': row.get('Sink NE Frequency (MHz)', '—'),
+            'srcStation': source_station,
+            'skStation': sink_station,
+            'srcFreqMHz': source_freq_mhz or '—',
+            'skFreqMHz': sink_freq_mhz or '—',
+            'srcOduFreqRange': source_odu_range,
+            'skOduFreqRange': sink_odu_range,
             'srcXPICPolarization': row.get('Source XPIC Polarization Direction', '—'),
             'skXPICPolarization': row.get('Sink XPIC Polarization Direction', '—'),
             'srcRadio': src_radio,
@@ -191,11 +447,486 @@ def parse_csv_to_links(csv_text):
             'skGuarE1': row.get('Sink NE Guaranteed E1 Capacity', '—'),
             'type': get_pla_type(row),
             'plaId': get_pla_id(row),
+            'srcPLAId': row.get('Source PLA ID', ''),
+            'skPLAId': row.get('Sink PLA ID', ''),
             'srcPLAType': row.get('Source PLA Type', ''),
             'skPLAType': row.get('Sink PLA Type', ''),
         }
         links.append(link)
+    return deduplicate_by_link_name(links)
+
+
+def _network_site_codes(value):
+    """Extract canonical site-code aliases from endpoint and GNE labels."""
+    text = str(value or '').upper()
+    full_codes = re.findall(r'(?<![A-Z0-9])([A-Z]\d{2}[STX]\d{3,4}[A-Z]?)(?!\d)', text)
+    codes = [code[:-1] if code.endswith('R') else code for code in full_codes]
+    prefix_match = re.search(r'(?<![A-Z0-9])([A-Z]\d{2})[STX]\d{3,4}', text)
+    if prefix_match:
+        prefix = prefix_match.group(1)
+        short_codes = re.findall(r'(?<![A-Z0-9])([STX]\d{3,4})(?!\d)', text)
+        codes.extend(prefix + code for code in short_codes)
+    return list(dict.fromkeys(codes))
+
+
+def _network_site_aliases(value):
+    """Return code aliases plus a normalized full endpoint/site-name alias."""
+    text = str(value or '').strip().upper()
+    if text.startswith('NAME:'):
+        normalized_name = re.sub(r'[^A-Z0-9]+', '', text[5:])
+        return [f'NAME:{normalized_name}'] if normalized_name else []
+    aliases = _network_site_codes(text)
+    normalized_name = re.sub(r'[^A-Z0-9]+', '', text)
+    if normalized_name not in {'', '—', '-', '/', 'NONE', 'NULL', 'NA', 'NAN'}:
+        aliases.append(f'NAME:{normalized_name}')
+    return list(dict.fromkeys(aliases))
+
+
+def parse_gne_in_service_excel(excel_bytes):
+    """Read the GNE In Service sheet and return its searchable GNE records."""
+    workbook = pd.ExcelFile(BytesIO(excel_bytes))
+    sheet_name = _find_sheet(workbook.sheet_names, 'GNE In Service')
+    if not sheet_name:
+        raise ValueError('Workbook does not contain a "GNE In Service" sheet')
+
+    frame = pd.read_excel(workbook, sheet_name=sheet_name, dtype=str).fillna('')
+    normalized_columns = {
+        re.sub(r'\s+', ' ', str(column).strip()).casefold(): column
+        for column in frame.columns
+    }
+    column_aliases = {
+        'vendor': ('vendor',),
+        'wilaya': ('wilaya',),
+        'codeSite': ('code site', 'site code', 'core site'),
+        'siteName': ('site name', 'gne name'),
+        'sitesFO': ('sites fo', 'site fo'),
+        'typeFO': ('type of fo', 'fo type'),
+        'protection': ('protection',),
+        'mw': ('mw',),
+        'remarks': ('remarks',),
+        'routeur': ('routeur', 'router'),
+    }
+    resolved_columns = {
+        key: next((normalized_columns[name] for name in aliases if name in normalized_columns), None)
+        for key, aliases in column_aliases.items()
+    }
+    if not resolved_columns['codeSite']:
+        raise ValueError('The GNE In Service sheet is missing the "Code Site" or "Core Site" column')
+
+    records = []
+    for _, row in frame.iterrows():
+        record = {
+            key: str(row[column]).strip() if column else ''
+            for key, column in resolved_columns.items()
+        }
+        if record['codeSite']:
+            record['codes'] = _network_site_codes(record['codeSite'])
+            records.append(record)
+    return records
+
+
+def find_gne_routes(links, gnes, site_code, selected_gne=''):
+    """Find all MLR link paths from a site to each reachable GNE (up to 5 paths per GNE)."""
+    site_aliases = set(_network_site_aliases(site_code))
+    if not site_aliases:
+        return []
+
+    adjacency = {}
+    alias_nodes = {}
+
+    def register_endpoint(value, fallback, link_name):
+        aliases = _network_site_aliases(value or fallback)
+        codes = _network_site_codes(value or fallback)
+        if not aliases:
+            return None
+        node = codes[0] if codes else aliases[-1]
+        for alias in aliases:
+            alias_nodes.setdefault(alias, set()).add(node)
+        return node
+
+    for link in links:
+        link_name = link.get('linkName', '')
+        source = register_endpoint(link.get('srcNE'), '', link_name)
+        target = register_endpoint(link.get('sinkNE'), '', link_name)
+        if not source or not target:
+            link_codes = _network_site_codes(link_name)
+            if len(link_codes) >= 2:
+                source = source or link_codes[0]
+                target = target or link_codes[-1]
+        if not source or not target:
+            continue
+        edge = {'source': source, 'target': target, 'link': link}
+        adjacency.setdefault(source, []).append((target, edge))
+        adjacency.setdefault(target, []).append((source, edge))
+
+    start_nodes = set().union(*(alias_nodes.get(alias, set()) for alias in site_aliases))
+    if not start_nodes:
+        return []
+
+    gne_aliases = set()
+    for gne in gnes:
+        gne_aliases.update(gne.get('codes') or _network_site_codes(gne.get('codeSite')))
+        gne_aliases.update(_network_site_aliases(gne.get('codeSite')))
+        gne_aliases.update(_network_site_aliases(gne.get('siteName')))
+    gne_nodes = set().union(*(alias_nodes.get(alias, set()) for alias in gne_aliases)) if gne_aliases else set()
+
+    # BFS to find shortest distances to all nodes
+    distances = {start: 0 for start in start_nodes}
+    queue = list(start_nodes)
+    for node in queue:
+        if node in gne_nodes and node not in start_nodes:
+            continue
+        for neighbor, _ in adjacency.get(node, []):
+            if neighbor not in distances:
+                distances[neighbor] = distances[node] + 1
+                queue.append(neighbor)
+
+    def dfs_find_paths(current, target, path, visited, max_extra_hops=2):
+        """Find all paths from current to target within max_extra_hops of shortest."""
+        if current == target:
+            return [list(path)]
+        
+        shortest_dist = distances.get(target, float('inf'))
+        current_dist = distances.get(current, float('inf'))
+        
+        if current_dist > shortest_dist + max_extra_hops:
+            return []
+        
+        all_paths = []
+        for neighbor, edge in adjacency.get(current, []):
+            if neighbor not in visited:
+                visited.add(neighbor)
+                path.append((neighbor, edge))
+                all_paths.extend(dfs_find_paths(neighbor, target, path, visited, max_extra_hops))
+                path.pop()
+                visited.remove(neighbor)
+        return all_paths
+
+    routes = []
+    selected_aliases = set(_network_site_aliases(selected_gne)) if selected_gne else set()
+    
+    for gne in gnes:
+        gne_codes = set(gne.get('codes') or _network_site_codes(gne.get('codeSite')))
+        gne_aliases = set(gne_codes)
+        gne_aliases.update(_network_site_aliases(gne.get('codeSite')))
+        gne_aliases.update(_network_site_aliases(gne.get('siteName')))
+        if selected_aliases and not selected_aliases.intersection(gne_aliases):
+            continue
+        targets = set().union(*(alias_nodes.get(alias, set()) for alias in gne_aliases))
+        reachable = [node for node in targets if node in distances and node not in start_nodes]
+        if not reachable:
+            continue
+        
+        # Find paths to all reachable target nodes for this GNE
+        all_gne_paths = []
+        for target in reachable:
+            for start in start_nodes:
+                visited = {start}
+                paths = dfs_find_paths(start, target, [(start, None)], visited, max_extra_hops=2)
+                all_gne_paths.extend(paths)
+        
+        # Deduplicate paths by node sequence
+        unique_paths = []
+        seen = set()
+        for path in all_gne_paths:
+            seq = tuple(node for node, _ in path)
+            if seq not in seen:
+                seen.add(seq)
+                unique_paths.append(path)
+        
+        # Limit to top 5 paths per GNE
+        unique_paths = sorted(unique_paths, key=len)[:5]
+        
+        for path_nodes in unique_paths:
+            path = []
+            for i in range(len(path_nodes) - 1):
+                current, _ = path_nodes[i]
+                next_node, _ = path_nodes[i + 1]
+                # Find the edge between current and next_node
+                edge = None
+                for neighbor, e in adjacency.get(current, []):
+                    if neighbor == next_node:
+                        edge = e
+                        break
+                if not edge:
+                    continue
+                
+                parallel_edges = [
+                    candidate_edge
+                    for neighbor, candidate_edge in adjacency.get(current, [])
+                    if neighbor == next_node
+                ]
+                parallel_edges = [edge] + [candidate for candidate in parallel_edges if candidate is not edge]
+                oriented_edges = []
+                for parallel_edge in parallel_edges:
+                    link = parallel_edge['link']
+                    follows_link_direction = current == parallel_edge['source']
+                    source_label, target_label = (link.get('srcNE'), link.get('sinkNE')) if follows_link_direction else (link.get('sinkNE'), link.get('srcNE'))
+                    source_rx, target_rx = (link.get('srcRx'), link.get('skRx')) if follows_link_direction else (link.get('skRx'), link.get('srcRx'))
+                    oriented_edges.append({
+                        **parallel_edge,
+                        'source': current,
+                        'target': next_node,
+                        'sourceLabel': source_label or current,
+                        'targetLabel': target_label or next_node,
+                        'sourceRx': source_rx,
+                        'targetRx': target_rx,
+                    })
+                path.append({**oriented_edges[0], 'parallelLinks': oriented_edges})
+            
+            if not path:
+                continue
+            
+            utilization = []
+            for edge in path:
+                for parallel_edge in edge.get('parallelLinks', [edge]):
+                    congestion = parallel_edge['link'].get('congestion') or {}
+                    if congestion.get('isDefault'):
+                        continue
+                    try:
+                        value = float(congestion.get('bwUtil'))
+                        if 0 <= value <= 100:
+                            utilization.append(value)
+                    except (TypeError, ValueError):
+                        pass
+            routes.append({
+                'gne': gne,
+                'hops': len(path),
+                'avgUtilization': sum(utilization) / len(utilization) if utilization else None,
+                'links': path,
+            })
+
+    routes.sort(key=lambda route: (
+        route['hops'],
+        route['avgUtilization'] if route['avgUtilization'] is not None else 101,
+        route['gne'].get('codeSite', ''),
+    ))
+    if routes:
+        routes[0]['isShortest'] = True
+        measured_routes = [route for route in routes if route['avgUtilization'] is not None]
+        if measured_routes:
+            least_used = min(measured_routes, key=lambda route: (route['avgUtilization'], route['hops']))
+            least_used['isLeastUtilized'] = True
+    return routes
+
+
+def route_depth(previous, node):
+    depth = 0
+    while previous[node] is not None:
+        node = previous[node][0]
+        depth += 1
+    return depth
+
+
+def _find_sheet(sheet_names, expected_name):
+    """Find an Excel sheet without depending on its letter case."""
+    expected = expected_name.casefold()
+    return next((name for name in sheet_names if str(name).strip().casefold() == expected), None)
+
+
+def _nokia_modulation(value):
+    """Return the last enabled modulation before the trailing QAM marker."""
+    values = [part.strip() for part in str(value or '').split('|') if part.strip()]
+    if not values:
+        return ''
+    if values[-1].casefold() == 'qam':
+        return 'QAM' if len(values) == 1 else f'{values[-2]} QAM'
+    return values[-1]
+
+
+def _nokia_frequency_band(value):
+    """Extract Huawei-compatible band keys from Nokia labels such as '07 Ghz'."""
+    match = re.search(r'(\d+(?:\.\d+)?)', str(value or ''))
+    return get_freq_key(match.group(1)) if match else None
+
+
+def parse_nokia_link_table(file_bytes):
+    """Parse Nokia's Link Table workbook into the shared link-card schema."""
+    if openpyxl is None:
+        raise ImportError("The 'openpyxl' library is required to read Excel files.")
+
+    excel = pd.ExcelFile(BytesIO(file_bytes))
+    sheet = _find_sheet(excel.sheet_names, 'Link Table')
+    if sheet is None:
+        raise ValueError("The workbook must contain a 'Link Table' sheet.")
+    frame = pd.read_excel(excel, sheet_name=sheet, dtype=str).fillna('')
+    columns = {str(column).strip().casefold(): column for column in frame.columns}
+
+    def value(row, name):
+        column = columns.get(name.casefold())
+        return str(row.get(column, '') or '').strip() if column else ''
+
+    required = ['Zone', 'Link Name', 'Sub Link Name', 'Site Name A', 'Site Name B',
+                'Frequency Bands', 'ODU Type', 'Radio Capacity Mbps',
+                'Reference Channel Spacing (MHz)', 'Tx Frequency (KHz)',
+                'Rx Frequency (KHz)', 'Interface Type', 'Link Configuration',
+                'Enabled Modulations']
+    missing = [name for name in required if name.casefold() not in columns]
+    if missing:
+        raise ValueError('Nokia Link Table is missing columns: ' + ', '.join(missing))
+
+    wilayas_map = load_wilayas_mapping()
+    links = []
+    seen = set()
+    for _, row in frame.iterrows():
+        sub_link = value(row, 'Sub Link Name')
+        if not sub_link:
+            continue
+        link_name = value(row, 'Link Name')
+        config = value(row, 'Link Configuration')
+        src_freq = parse_float(value(row, 'Tx Frequency (KHz)'))
+        sink_freq = parse_float(value(row, 'Rx Frequency (KHz)'))
+        src_freq_mhz = src_freq / 1000 if src_freq is not None else None
+        sink_freq_mhz = sink_freq / 1000 if sink_freq is not None else None
+        modulation = _nokia_modulation(value(row, 'Enabled Modulations'))
+        identity = (link_name.casefold(), sub_link.casefold(), config.casefold(),
+                    src_freq_mhz, sink_freq_mhz, modulation.casefold())
+        if not link_name or identity in seen:
+            continue
+        seen.add(identity)
+        level_raw = value(row, 'Radio Capacity Mbps')
+        channel_spacing = parse_float(value(row, 'Reference Channel Spacing (MHz)'))
+        interface_type = value(row, 'Interface Type')
+        norm_link_name = re.sub(r'\s+', '', link_name)
+        wilaya = normalize_wilaya_name(value(row, 'Zone'))
+        if not wilaya or wilaya == '—':
+            wilaya = get_wilaya_from_link_name(norm_link_name, wilayas_map) or \
+                     get_wilaya_from_link_name(value(row, 'Site Name A'), wilayas_map) or \
+                     get_wilaya_from_link_name(value(row, 'Site Name B'), wilayas_map) or '—'
+            wilaya = normalize_wilaya_name(wilaya)
+        links.append({
+            'vendor': 'Nokia',
+            'linkName': norm_link_name,
+            'subLinkName': sub_link,
+            'wilaya': wilaya,
+            'protection': config or '1+0',
+            'srcNE': value(row, 'Site Name A') or '—',
+            'sinkNE': value(row, 'Site Name B') or '—',
+            'srcBoard': '—',
+            'sinkBoard': '—',
+            'level': parse_float(level_raw),
+            'levelRaw': level_raw or '—',
+            'freqKey': _nokia_frequency_band(value(row, 'Frequency Bands')),
+            'freqMismatch': False,
+            'srcFreq': src_freq_mhz,
+            'skFreq': sink_freq_mhz,
+            'srcFreqMHz': src_freq_mhz if src_freq_mhz is not None else '—',
+            'skFreqMHz': sink_freq_mhz if sink_freq_mhz is not None else '—',
+            'srcEquip': value(row, 'ODU Type') or '—',
+            'skEquip': value(row, 'ODU Type') or '—',
+            'srcStation': '—',
+            'skStation': '—',
+            'srcXPICPolarization': config or '—',
+            'skXPICPolarization': config or '—',
+            'srcRadio': {'e1': None, 'bw': channel_spacing, 'mod': modulation or None},
+            'skRadio': {'e1': None, 'bw': channel_spacing, 'mod': modulation or None},
+            'type': 'Port' if interface_type.casefold() == 'port' else interface_type or '—',
+            'plaId': '—',
+            'srcTx': None, 'skTx': None, 'srcRx': None, 'skRx': None,
+            'srcGuarE1': '—', 'skGuarE1': '—',
+            'nokiaConfig': config,
+            'nokiaModulation': modulation,
+        })
     return links
+
+
+def parse_nokia_congestion_excel(file_bytes):
+    """Parse Nokia's NFM-P Link Table congestion workbook."""
+    if openpyxl is None:
+        raise ImportError("The 'openpyxl' library is required to read Excel files.")
+    excel = pd.ExcelFile(BytesIO(file_bytes))
+    sheet = _find_sheet(excel.sheet_names, 'NFM-P Link Table')
+    if sheet is None:
+        raise ValueError("The workbook must contain an 'NFM-P Link Table' sheet.")
+    raw_frame = pd.read_excel(excel, sheet_name=sheet, header=None, dtype=str).fillna('')
+
+    def normalize_column_name(name):
+        return re.sub(r'[\s_]+', '', str(name or '')).strip().casefold()
+
+    required_header_tokens = {
+        normalize_column_name(name)
+        for name in ['Zone', 'Link_Name', 'Site_Name_A', 'Site_Name_B',
+                     'Max_Throughput', 'Max_BW']
+    }
+    optional_header_tokens = {
+        normalize_column_name(name)
+        for name in ['Count', 'Count_Congestion']
+    }
+    header_index = next(
+        (
+            index for index, row in raw_frame.iterrows()
+            if required_header_tokens.issubset({normalize_column_name(value) for value in row.tolist()})
+            and (optional_header_tokens & {normalize_column_name(value) for value in row.tolist()})
+        ),
+        None,
+    )
+    if header_index is None:
+        raise ValueError('Could not find the Nokia congestion header row.')
+
+    frame = raw_frame.iloc[header_index + 1:].copy()
+    frame.columns = raw_frame.iloc[header_index].tolist()
+    columns = {normalize_column_name(column): column for column in frame.columns}
+
+    def column(name):
+        actual = columns.get(normalize_column_name(name))
+        if actual is None:
+            raise ValueError("Nokia congestion file is missing column: " + name)
+        return actual
+
+    required = ['Zone', 'Link_Name', 'Site_Name_A', 'Site_Name_B', 'Max_Throughput', 'Max_BW', 'Count_Congestion']
+    for name in required:
+        column(name)
+    count_key = normalize_column_name('Count')
+    count_column = columns.get(count_key)
+    links = []
+    for _, row in frame.iterrows():
+        link_name = re.sub(r'\s+', '', str(row.get(column('Link_Name'), '') or '').strip())
+        if not link_name:
+            continue
+        bw_util_raw = str(row.get(column('Max_BW'), '') or '').strip()
+        bw_util = parse_float(bw_util_raw)
+        is_no_traffic = bw_util is None or bw_util_raw.upper() in ('NA', 'N/A', '#N/A', 'NAN', 'NONE', '-', '', 'NO TRAFFIC')
+
+        if is_no_traffic:
+            bw_util_val = 'NA'
+            bw_kbps_val = 'NA'
+            drop_val = 'NA'
+            rang = 'No traffic recorded'
+        else:
+            bw_util_val = bw_util
+            bw_kbps_val = parse_float(row.get(column('Max_Throughput')))
+            if bw_util >= 90:
+                rang = '[90%-100%]'
+            elif bw_util >= 80:
+                rang = '[80%-90%]'
+            elif bw_util >= 70:
+                rang = '[70%-80%]'
+            else:
+                rang = '[00%-70%]'
+
+            count_congestion = parse_float(row.get(column('Count_Congestion')))
+            total_count = parse_float(row.get(count_column)) if count_column else None
+            if count_congestion is not None and total_count not in (None, 0):
+                drop_val = round((count_congestion / total_count) * 100, 2)
+            elif count_congestion is not None:
+                drop_val = round(count_congestion / 48 * 100, 2)
+            else:
+                drop_val = None
+
+        links.append({
+            'vendor': 'Nokia',
+            'wilaya': normalize_wilaya_name(row.get(column('Zone'), '') or ''),
+            'linkName': link_name,
+            'srcNE': str(row.get(column('Site_Name_A'), '') or '').strip() or '—',
+            'sinkNE': str(row.get(column('Site_Name_B'), '') or '').strip() or '—',
+            'bwUtil': bw_util_val,
+            'bwKbps': bw_kbps_val,
+            'throughputMbps': bw_kbps_val if not is_no_traffic else 'NA',
+            'drop': drop_val,
+            'rang': rang,
+            'isNoTraffic': is_no_traffic
+        })
+    return {'links': deduplicate_by_link_name(links), 'summary': {}}
 
 def parse_float(val):
     """Convert to float if possible, else None."""
@@ -206,14 +937,313 @@ def parse_float(val):
     except ValueError:
         return None
 
+
+def parse_frequency_values(value):
+    """Extract MHz values from a scalar or bracketed frequency range."""
+    return [float(number) for number in re.findall(r'\d+(?:\.\d+)?', str(value or ''))]
+
+
+def frequency_value_matches(value, candidates, tolerance=0.1):
+    """Match a frequency against exact values or a reported ODU range."""
+    if not candidates:
+        return False
+    numbers = parse_frequency_values(value)
+    if len(candidates) >= 2:
+        low, high = min(candidates), max(candidates)
+        return any(low - tolerance <= number <= high + tolerance for number in numbers)
+    return any(abs(number - candidate) <= tolerance for number in numbers for candidate in candidates)
+
+
+def resolve_link_frequency_pair(source_ne_mhz, sink_ne_mhz, source_odu_range, sink_odu_range):
+    """Fill source/sink MHz values from NE fields or ODU range fields."""
+    source_values = parse_frequency_values(source_ne_mhz)
+    sink_values = parse_frequency_values(sink_ne_mhz)
+    if source_values and sink_values:
+        return source_values[0], sink_values[0]
+
+    source_range_values = parse_frequency_values(source_odu_range)
+    if len(source_range_values) >= 2:
+        return source_range_values[0], source_range_values[1]
+
+    sink_range_values = parse_frequency_values(sink_odu_range)
+    if len(sink_range_values) >= 2:
+        return sink_range_values[1], sink_range_values[0]
+
+    return source_ne_mhz, sink_ne_mhz
+
+
+def resolve_station_types(source_station, sink_station, source_frequency, sink_frequency):
+    """Derive TX high/low from detected frequencies when both are distinct."""
+    source_values = parse_frequency_values(source_frequency)
+    sink_values = parse_frequency_values(sink_frequency)
+    if source_values and sink_values and source_values[0] != sink_values[0]:
+        if source_values[0] > sink_values[0]:
+            return 'TX high', 'TX low'
+        return 'TX low', 'TX high'
+    return source_station or '—', sink_station or '—'
+
+
+def load_ota_frequency_plan(csv_path=None):
+    """Load OTA duplex channels grouped by band and channel spacing."""
+    if csv_path is None:
+        csv_path = 'Frequencies_OTA.csv'
+
+    bands = {}
+    with open(csv_path, newline='', encoding='utf-8-sig') as csv_file:
+        for row in csv.DictReader(csv_file):
+            band_name = (row.get('band') or '').strip()
+            if not band_name:
+                continue
+            try:
+                channel_spacing = normalize_ota_cs(row['channel_spacing_mhz'])
+                low_freq = float(row['low_freq_mhz'])
+                high_freq = float(row['high_freq_mhz'])
+            except (KeyError, TypeError, ValueError):
+                continue
+
+            band = bands.setdefault(band_name, {'name': band_name, 'rows': {}, 'cs': set()})
+            spacing_key = f'{channel_spacing:.1f}'
+            band['rows'].setdefault(spacing_key, []).append({
+                'low': low_freq,
+                'high': high_freq,
+                'cs': channel_spacing,
+            })
+            band['cs'].add(channel_spacing)
+
+    return {
+        'bands': [
+            {
+                'name': band['name'],
+                'rows': band['rows'],
+                'cs': sorted(band['cs']),
+            }
+            for band in bands.values()
+        ]
+    }
+
+
+def build_ota_upgrade_plan(source_freq_mhz, sink_freq_mhz, freq_key, plan, source_odu_range='', sink_odu_range='', current_cs=None):
+    """Find the current OTA channel and compatible higher-CS upgrades."""
+    current_cs = normalize_ota_cs(current_cs) if current_cs is not None else None
+    try:
+        source_values = parse_frequency_values(source_freq_mhz)
+        sink_values = parse_frequency_values(sink_freq_mhz)
+        source_range_values = parse_frequency_values(source_odu_range)
+        sink_range_values = parse_frequency_values(sink_odu_range)
+        values_are_odu_fallback = (
+            len(source_range_values) >= 2 and len(sink_range_values) >= 2
+            and source_values and sink_values
+            and (
+                (
+                    abs(source_values[0] - source_range_values[0]) <= 0.1
+                    and abs(sink_values[0] - source_range_values[1]) <= 0.1
+                )
+                or (
+                    abs(source_values[0] - sink_range_values[1]) <= 0.1
+                    and abs(sink_values[0] - sink_range_values[0]) <= 0.1
+                )
+            )
+        )
+        if values_are_odu_fallback:
+            source_values = []
+            sink_values = []
+        source_candidates = source_values or source_range_values
+        sink_candidates = sink_values or sink_range_values
+        if not source_candidates or not sink_candidates:
+            return None
+        frequencies = sorted([source_candidates[0], sink_candidates[0]])
+        source_target = source_values[0] if source_values else sum(source_range_values) / len(source_range_values)
+        sink_target = sink_values[0] if sink_values else sum(sink_range_values) / len(sink_range_values)
+    except (TypeError, ValueError):
+        return None
+    if len(frequencies) != 2 or frequencies[0] == frequencies[1]:
+        return None
+
+    matching_bands = plan.get('bands', [])
+    if freq_key:
+        preferred = [band for band in matching_bands if str(freq_key) in band.get('name', '')]
+        matching_bands = preferred + [band for band in matching_bands if band not in preferred]
+
+    for band in matching_bands:
+        current = None
+        candidate_spacings = sorted(band.get('cs', []))
+        if current_cs is not None:
+            candidate_spacings = [spacing for spacing in candidate_spacings if abs(spacing - current_cs) <= 0.1]
+        for spacing in candidate_spacings:
+            matching_channels = []
+            for channel in band.get('rows', {}).get(f'{spacing:.1f}', []):
+                source_match = frequency_value_matches(channel['high'], source_candidates) and frequency_value_matches(channel['low'], sink_candidates)
+                reversed_match = frequency_value_matches(channel['low'], source_candidates) and frequency_value_matches(channel['high'], sink_candidates)
+                if source_match or reversed_match:
+                    direct_score = abs(channel['high'] - source_target) + abs(channel['low'] - sink_target)
+                    reversed_score = abs(channel['low'] - source_target) + abs(channel['high'] - sink_target)
+                    matching_channels.append((min(direct_score, reversed_score), channel))
+            if matching_channels:
+                current = min(matching_channels, key=lambda item: item[0])[1]
+            if current:
+                break
+        if not current:
+            continue
+
+        current_cs = current['cs']
+
+        def channel_key(spacing, channel):
+            return spacing, channel['low'], channel['high']
+
+        def occupied_range(channel):
+            return (
+                channel['low'] - channel['cs'] / 2,
+                channel['low'] + channel['cs'] / 2,
+            )
+
+        def ranges_overlap(first, second):
+            first_low, first_high = occupied_range(first)
+            second_low, second_high = occupied_range(second)
+            return first_high >= second_low - 1e-9 and second_high >= first_low - 1e-9
+
+        def is_adjacent_pair(lower_channel, higher_channel):
+            """Match the two lower-CS channels surrounding a higher-CS channel."""
+            lower_spacing = lower_channel['cs']
+            expected_low = higher_channel['low'] - lower_spacing / 2
+            expected_high = higher_channel['low'] + lower_spacing / 2
+            return (
+                abs(lower_channel['low'] - expected_low) <= 0.1
+                or abs(lower_channel['low'] - expected_high) <= 0.1
+            )
+
+        current_key = channel_key(current_cs, current)
+        associated_keys = {current_key}
+        direct_upgrade_keys = set()
+        upgrades = []
+        sorted_spacings = sorted(band.get('cs', []))
+
+        def collect_lower_family(start_channel):
+            family_keys = {channel_key(start_channel['cs'], start_channel)}
+            downward_frontier = [start_channel]
+            for spacing in reversed([value for value in sorted_spacings if value < start_channel['cs']]):
+                higher_channels = downward_frontier
+                candidates = band.get('rows', {}).get(f'{spacing:.1f}', [])
+                matches = [
+                    channel for channel in candidates
+                    if any(is_adjacent_pair(channel, higher) for higher in higher_channels)
+                ]
+                family_keys.update(channel_key(spacing, channel) for channel in matches)
+                downward_frontier = matches
+            return family_keys
+
+        # A currently used superior channel also occupies its lower-CS
+        # constituents. Walk downward so those channels are highlighted.
+        associated_keys.update(collect_lower_family(current))
+
+        frontier = [current]
+
+        for spacing in sorted_spacings:
+            if spacing <= current_cs:
+                continue
+            candidates = band.get('rows', {}).get(f'{spacing:.1f}', [])
+            lower_spacing = max((value for value in sorted_spacings if value < spacing), default=current_cs)
+            lower_channels = list(frontier)
+            matches = [channel for channel in candidates if any(is_adjacent_pair(base, channel) for base in lower_channels)]
+            sibling_channels = [
+                channel for channel in band.get('rows', {}).get(f'{lower_spacing:.1f}', [])
+                if any(is_adjacent_pair(channel, match) for match in matches)
+            ]
+            lower_channels.extend(sibling_channels)
+            matches = [channel for channel in candidates if any(is_adjacent_pair(base, channel) for base in lower_channels)]
+            for channel in matches:
+                associated_keys.add(channel_key(spacing, channel))
+            for channel in sibling_channels:
+                if any(is_adjacent_pair(channel, match) for match in matches):
+                    associated_keys.add(channel_key(lower_spacing, channel))
+            if abs(current_cs - 28.0) <= 0.1 and abs(spacing - 56.0) <= 0.1:
+                direct_matches = [
+                    channel for channel in candidates
+                    if is_adjacent_pair(current, channel)
+                ]
+            else:
+                direct_matches = [channel for channel in candidates if ranges_overlap(channel, current)]
+            direct_upgrade_keys.update(channel_key(spacing, channel) for channel in direct_matches)
+            upgrades.append({'cs': spacing, 'channels': direct_matches})
+            frontier = matches
+
+        layers = []
+        for spacing in sorted(band.get('cs', [])):
+            channels = []
+            for channel in band.get('rows', {}).get(f'{spacing:.1f}', []):
+                pair = (channel['low'], channel['high'])
+                key = channel_key(spacing, channel)
+                is_current = spacing == current_cs and pair == (current['low'], current['high'])
+                is_upgrade = key in direct_upgrade_keys
+                is_downgrade = spacing < current_cs and key in associated_keys
+                is_associated = key in associated_keys
+                is_associated_upgrade = key in associated_keys and any(
+                    ranges_overlap(channel, higher_channel)
+                    for higher_spacing in sorted_spacings
+                    if higher_spacing > spacing
+                    for higher_channel in band.get('rows', {}).get(f'{higher_spacing:.1f}', [])
+                )
+                channels.append({
+                    **channel,
+                    'isCurrent': is_current,
+                    'isUpgrade': is_upgrade,
+                    'isDowngrade': is_downgrade,
+                    'isDowngradeable': is_downgrade,
+                    'isAssociated': is_associated,
+                    'isAssociatedUpgrade': is_associated_upgrade,
+                })
+            layers.append({'cs': spacing, 'channels': channels})
+
+        return {
+            'band': band['name'],
+            'current': current,
+            'used': {
+                'source': source_candidates[0],
+                'sink': sink_candidates[0],
+            },
+            'layers': layers,
+            'upgrades': upgrades,
+        }
+
+    return None
+
+
+def add_ota_upgrade_plans(links, csv_path=None):
+    """Attach OTA upgrade data to parsed MLR links."""
+    plan = load_ota_frequency_plan(csv_path)
+    for link in links:
+        source_frequency = link.get('srcFreqMHz')
+        sink_frequency = link.get('skFreqMHz')
+        current_cs = normalize_ota_cs(
+            link.get('srcRadio', {}).get('bw') or link.get('skRadio', {}).get('bw')
+        )
+        frequency_plan = build_ota_upgrade_plan(
+            source_frequency, sink_frequency, link.get('freqKey'), plan,
+            link.get('srcOduFreqRange'), link.get('skOduFreqRange'),
+        )
+        selected_plan = build_ota_upgrade_plan(
+            source_frequency, sink_frequency, link.get('freqKey'), plan,
+            link.get('srcOduFreqRange'), link.get('skOduFreqRange'), current_cs,
+        ) if current_cs is not None else frequency_plan
+        link['otaPlan'] = selected_plan or frequency_plan
+        if current_cs is not None and (selected_plan is None or selected_plan.get('current', {}).get('cs') != current_cs):
+            link['otaMismatch'] = {
+                'mlrCs': current_cs,
+                'otaCs': frequency_plan.get('current', {}).get('cs') if frequency_plan else None,
+            }
+        else:
+            link['otaMismatch'] = None
+    return links
+
 # ---------- CONGESTION EXCEL PARSING ----------
 def parse_congestion_excel(file_bytes):
     """
     Parse the congestion Excel file (bytes) and return a dict with:
-      - 'links': list of dicts with wilaya, linkName, bwUtil, bwKbps, drop, rang
-      - 'summary': dict with wilaya summary (counts per range)
+      - 'links': list of dicts with wilaya, linkName, bwUtil, bwKbps, drop, rang, isNoTraffic
+      - 'summary': dict with wilaya summary (counts per range including No traffic)
       - 'topUtil': list of top links by BW utilization (from Throughput statistic sheet)
       - 'topDrop': list of top links by Drop (from Throughput statistic sheet)
+    
+    Wilaya is derived from the link name by matching Site Codes from Wilayas.csv.
     """
     if openpyxl is None:
         raise ImportError(
@@ -221,146 +1251,149 @@ def parse_congestion_excel(file_bytes):
             "Please install it with: pip install openpyxl"
         )
 
+    # Load the wilayas mapping
+    wilayas_map = load_wilayas_mapping()
+
     # Read all sheets
     xl = pd.ExcelFile(BytesIO(file_bytes))
     sheet_names = xl.sheet_names
 
     # 1. ALL sheet (main per-link data)
     links = []
-    if 'ALL' in sheet_names:
-        df_all = pd.read_excel(xl, sheet_name='ALL', dtype=str)
-        # Clean column names: strip spaces
-        df_all.columns = df_all.columns.str.strip()
-        # Rename columns to standardized names
-        rename_map = {
-            'wilaya': 'wilaya',
-            'Link name': 'linkName',
-            'BW Utilization (%)': 'bwUtil',
-            'BW Utilization   (kbps)': 'bwKbps',
-            'Drop (%)': 'drop',
-            'Rang(%)': 'rang'
-        }
-        # Keep only needed columns
-        df_all = df_all[list(rename_map.keys())].copy()
-        df_all.rename(columns=rename_map, inplace=True)
-        # Convert numeric columns
-        for col in ['bwUtil', 'bwKbps', 'drop']:
-            df_all[col] = pd.to_numeric(df_all[col], errors='coerce')
-        # Drop rows with missing link name
-        df_all = df_all.dropna(subset=['linkName'])
-        # Convert to list of dicts
-        links = df_all.to_dict(orient='records')
+    # Prefer the report's ALL sheet, but support default worksheet names too.
+    all_sheet = next((sheet for sheet in sheet_names if 'all' in sheet.lower()), sheet_names[0])
 
-    # 2. Summary sheet
+    if all_sheet:
+        df_all = pd.read_excel(xl, sheet_name=all_sheet, dtype=str)
+        # The report's column titles are unreliable, so use the documented
+        # positional layout. Drop (%) is optional in five-column reports.
+        if df_all.shape[1] < 5:
+            raise ValueError(
+                'The congestion sheet must contain at least five columns '
+                '(Wilaya, link name, utilization, kbps, and range).'
+            )
+
+        has_drop_column = df_all.shape[1] >= 6
+
+        def is_na_token(s):
+            if s is None or pd.isna(s):
+                return True
+            cleaned = str(s).strip().upper()
+            return cleaned in ('NA', 'N/A', '#N/A', 'NAN', 'NONE', '-', '', 'NO TRAFFIC', 'NO TRAFFIC RECORDED', '[NO TRAFFIC RECORDED]', '[NO TRAFFIC]', '[NA]')
+
+        raw_rows = []
+        for _, row in df_all.iterrows():
+            link_name_raw = str(row.iloc[1] if pd.notna(row.iloc[1]) else '').strip()
+            link_name = re.sub(r'\s+', '', link_name_raw)
+            if not link_name:
+                continue
+
+            raw_wilaya = str(row.iloc[0] if pd.notna(row.iloc[0]) else '').strip()
+            raw_util = str(row.iloc[2] if pd.notna(row.iloc[2]) else '').strip()
+            raw_kbps = str(row.iloc[3] if pd.notna(row.iloc[3]) else '').strip()
+            raw_drop = str(row.iloc[4] if has_drop_column and pd.notna(row.iloc[4]) else ('0.0' if not has_drop_column else '')).strip()
+            raw_rang = str(row.iloc[5] if has_drop_column and pd.notna(row.iloc[5]) else (row.iloc[4] if pd.notna(row.iloc[4]) else '')).strip()
+
+            parsed_util = parse_float(raw_util)
+            parsed_kbps = parse_float(raw_kbps)
+            parsed_drop = parse_float(raw_drop)
+
+            is_no_traffic = is_na_token(raw_util) or is_na_token(raw_kbps) or (has_drop_column and is_na_token(raw_drop)) or is_na_token(raw_rang) or parsed_util is None
+
+            derived_wilaya = get_wilaya_from_link_name(link_name, wilayas_map) or (normalize_wilaya_name(raw_wilaya) if raw_wilaya else '—') or '—'
+
+            if is_no_traffic:
+                bw_util_val = 'NA'
+                bw_kbps_val = 'NA'
+                drop_val = 'NA'
+                rang_val = 'No traffic recorded'
+            else:
+                bw_util_val = parsed_util
+                bw_kbps_val = parsed_kbps if parsed_kbps is not None else 0.0
+                if has_drop_column and parsed_drop is not None:
+                    if parsed_drop <= 48:
+                        drop_val = round(parsed_drop / 48 * 100, 2)
+                    else:
+                        drop_val = round(parsed_drop, 2)
+                elif parsed_drop is not None:
+                    drop_val = round(parsed_drop, 2)
+                else:
+                    drop_val = 0.0
+
+                if raw_rang and not is_na_token(raw_rang):
+                    rang_val = raw_rang
+                else:
+                    if bw_util_val >= 90:
+                        rang_val = '[90%-100%]'
+                    elif bw_util_val >= 80:
+                        rang_val = '[80%-90%]'
+                    elif bw_util_val >= 70:
+                        rang_val = '[70%-80%]'
+                    else:
+                        rang_val = '[00%-70%]'
+
+            raw_rows.append({
+                'wilaya': derived_wilaya,
+                'linkName': link_name,
+                'bwUtil': bw_util_val,
+                'bwKbps': bw_kbps_val,
+                'drop': drop_val,
+                'rang': rang_val,
+                'isNoTraffic': is_no_traffic
+            })
+
+        links = deduplicate_by_link_name(raw_rows)
+
+    # 2. Build summary from links (using the new wilaya assignments)
     summary_data = {}
-    if 'Summary' in sheet_names:
-        # Try to read the sheet intelligently
-        # First, read without header to inspect
-        df_raw = pd.read_excel(xl, sheet_name='Summary', header=None, dtype=str)
-        # Find the row that contains 'Wilaya' (case-insensitive)
-        header_row_idx = None
-        for idx, row in df_raw.iterrows():
-            # Check if any cell in the row contains 'Wilaya'
-            if row.astype(str).str.contains('Wilaya', case=False, na=False).any():
-                header_row_idx = idx
-                break
-        if header_row_idx is not None:
-            # Use that row as header
-            df_summary = pd.read_excel(xl, sheet_name='Summary', header=header_row_idx, dtype=str)
-            # Clean column names
-            df_summary.columns = df_summary.columns.str.strip()
-            # Rename columns to standard names
-            col_map = {}
-            for col in df_summary.columns:
-                col_clean = col.strip()
-                if 'Wilaya' in col_clean:
-                    col_map[col] = 'Wilaya'
-                elif '70-80' in col_clean or '[70%-80%]' in col_clean:
-                    col_map[col] = '70-80%'
-                elif '80-90' in col_clean or '[80%-90%]' in col_clean:
-                    col_map[col] = '80-90%'
-                elif '90-100' in col_clean or '[90%-100%]' in col_clean:
-                    col_map[col] = '90-100%'
-                elif 'Total' in col_clean:
-                    col_map[col] = 'Total'
-            df_summary.rename(columns=col_map, inplace=True)
-            # Keep only needed columns
-            needed = ['Wilaya', '70-80%', '80-90%', '90-100%', 'Total']
-            for col in needed:
-                if col not in df_summary.columns:
-                    df_summary[col] = 0
-            df_summary = df_summary[needed]
-
-            # Convert numeric columns
-            for col in ['70-80%', '80-90%', '90-100%', 'Total']:
-                df_summary[col] = pd.to_numeric(df_summary[col], errors='coerce').fillna(0).astype(int)
-
-            # Build summary dict
-            for _, row in df_summary.iterrows():
-                wilaya = str(row['Wilaya']).strip()
-                if wilaya and wilaya != 'Total général' and wilaya != 'Total':
-                    summary_data[wilaya] = {
-                        '70-80%': int(row['70-80%']),
-                        '80-90%': int(row['80-90%']),
-                        '90-100%': int(row['90-100%']),
-                        'total': int(row['Total'])
-                    }
-            # Add total row if present
-            total_row = df_summary[df_summary['Wilaya'].str.contains('Total', case=False, na=False)]
-            if not total_row.empty:
-                summary_data['Total général'] = {
-                    '70-80%': int(total_row.iloc[0]['70-80%']),
-                    '80-90%': int(total_row.iloc[0]['80-90%']),
-                    '90-100%': int(total_row.iloc[0]['90-100%']),
-                    'total': int(total_row.iloc[0]['Total'])
-                }
-        else:
-            # Fallback: try with header=1 (skip first row)
-            try:
-                df_summary = pd.read_excel(xl, sheet_name='Summary', header=1, dtype=str)
-                df_summary.columns = df_summary.columns.str.strip()
-                # Rename as above
-                col_map = {}
-                for col in df_summary.columns:
-                    col_clean = col.strip()
-                    if 'Wilaya' in col_clean:
-                        col_map[col] = 'Wilaya'
-                    elif '70-80' in col_clean or '[70%-80%]' in col_clean:
-                        col_map[col] = '70-80%'
-                    elif '80-90' in col_clean or '[80%-90%]' in col_clean:
-                        col_map[col] = '80-90%'
-                    elif '90-100' in col_clean or '[90%-100%]' in col_clean:
-                        col_map[col] = '90-100%'
-                    elif 'Total' in col_clean:
-                        col_map[col] = 'Total'
-                df_summary.rename(columns=col_map, inplace=True)
-                needed = ['Wilaya', '70-80%', '80-90%', '90-100%', 'Total']
-                for col in needed:
-                    if col not in df_summary.columns:
-                        df_summary[col] = 0
-                df_summary = df_summary[needed]
-                for col in ['70-80%', '80-90%', '90-100%', 'Total']:
-                    df_summary[col] = pd.to_numeric(df_summary[col], errors='coerce').fillna(0).astype(int)
-                for _, row in df_summary.iterrows():
-                    wilaya = str(row['Wilaya']).strip()
-                    if wilaya and wilaya != 'Total général' and wilaya != 'Total':
-                        summary_data[wilaya] = {
-                            '70-80%': int(row['70-80%']),
-                            '80-90%': int(row['80-90%']),
-                            '90-100%': int(row['90-100%']),
-                            'total': int(row['Total'])
-                        }
-                total_row = df_summary[df_summary['Wilaya'].str.contains('Total', case=False, na=False)]
-                if not total_row.empty:
-                    summary_data['Total général'] = {
-                        '70-80%': int(total_row.iloc[0]['70-80%']),
-                        '80-90%': int(total_row.iloc[0]['80-90%']),
-                        '90-100%': int(total_row.iloc[0]['90-100%']),
-                        'total': int(total_row.iloc[0]['Total'])
-                    }
-            except Exception:
-                # If all fails, leave summary empty
-                pass
+    if links:
+        # Group links by wilaya and congestion range
+        wilaya_stats = {}
+        for link in links:
+            wilaya = link.get('wilaya', '—')
+            bw_util = link.get('bwUtil')
+            is_no_traffic = link.get('isNoTraffic', False)
+            
+            if wilaya not in wilaya_stats:
+                wilaya_stats[wilaya] = {'No traffic': 0, '70-80%': 0, '80-90%': 0, '90-100%': 0, 'total': 0}
+            
+            wilaya_stats[wilaya]['total'] += 1
+            
+            # Categorize by BW utilization range
+            if is_no_traffic or bw_util == 'NA' or bw_util is None:
+                wilaya_stats[wilaya]['No traffic'] += 1
+            else:
+                try:
+                    util = float(bw_util)
+                    if 70 <= util < 80:
+                        wilaya_stats[wilaya]['70-80%'] += 1
+                    elif 80 <= util < 90:
+                        wilaya_stats[wilaya]['80-90%'] += 1
+                    elif 90 <= util <= 100:
+                        wilaya_stats[wilaya]['90-100%'] += 1
+                except (ValueError, TypeError):
+                    wilaya_stats[wilaya]['No traffic'] += 1
+        
+        # Convert to summary_data format
+        for wilaya, stats in wilaya_stats.items():
+            summary_data[wilaya] = {
+                'No traffic': stats.get('No traffic', 0),
+                '70-80%': stats['70-80%'],
+                '80-90%': stats['80-90%'],
+                '90-100%': stats['90-100%'],
+                'total': stats['total']
+            }
+        
+        # Calculate grand total if multiple wilayas exist
+        if summary_data and len(summary_data) > 1:
+            total_general = {'No traffic': 0, '70-80%': 0, '80-90%': 0, '90-100%': 0, 'total': 0}
+            for stats in summary_data.values():
+                total_general['No traffic'] += stats.get('No traffic', 0)
+                total_general['70-80%'] += stats.get('70-80%', 0)
+                total_general['80-90%'] += stats.get('80-90%', 0)
+                total_general['90-100%'] += stats.get('90-100%', 0)
+                total_general['total'] += stats.get('total', 0)
+            summary_data['Total général'] = total_general
 
     # 3. Throughput statistic sheet (optional)
     top_util = []
