@@ -99,6 +99,48 @@ def test_resolve_link_frequency_pair_uses_odu_ranges_in_requested_order():
     assert 18695.0 <= odu_only['current']['high'] <= 19240.0
 
 
+def test_resolve_link_frequency_pair_uses_ota_cs_before_odu_ranges():
+    plan = load_ota_frequency_plan('Frequencies_OTA.csv')
+    assert resolve_link_frequency_pair(
+        '14812.5',
+        '',
+        '[18695.000,19240.000]',
+        '[17685.000,18230.000]',
+        7,
+        '15',
+        plan,
+    ) == (14812.5, 15232.5)
+    assert resolve_link_frequency_pair(
+        '',
+        '15232.5',
+        '',
+        '[17685.000,18230.000]',
+        7,
+        '15',
+        plan,
+    ) == (14812.5, 15232.5)
+    assert resolve_link_frequency_pair(
+        '14812.5', '', '', '', 14, '15', plan
+    ) == ('14812.5', '')
+
+
+def test_parse_csv_to_links_infers_missing_ne_frequency_from_ota_cs():
+    csv_text = (
+        'Link Name,Source NE Name,Sink NE Name,Source Frequency(GHz),'
+        'Sink Frequency(GHz),Source NE Frequency (MHz),Sink NE Frequency (MHz),'
+        'Source NE Radio Work Mode,Sink NE Radio Work Mode\n'
+        'A,SourceA,SinkA,15,15,14812.5,,'
+        '"5E1,7MHz_ACCP,2048QAM","5E1,7MHz_ACCP,2048QAM"'
+    )
+
+    links = parse_csv_to_links(csv_text)
+
+    assert links[0]['srcFreqMHz'] == 14812.5
+    assert links[0]['skFreqMHz'] == 15232.5
+    assert links[0]['srcFreqPredicted'] is False
+    assert links[0]['skFreqPredicted'] is True
+
+
 
 def test_parse_csv_to_links_handles_short_link_name_and_frequency_inference():
     lines = [
@@ -221,6 +263,33 @@ def test_gne_path_api_returns_rx_values_in_route_direction():
     assert route_link['rslSource'] == -61.0
     assert route_link['rslTarget'] == -29.0
     assert route_link['bwUtil'] == 42.0
+
+
+def test_gne_path_api_requires_gne_workbook():
+    response = create_app().test_client().post('/gne_paths', json={
+        'siteCode': 'A01X001',
+        'links': [{'linkName': 'A01X001-A01T001', 'srcNE': 'A01X001', 'sinkNE': 'A01T001'}],
+    })
+
+    assert response.status_code == 400
+    assert response.get_json()['error'] == 'Upload a GNE workbook before searching routes'
+
+
+def test_gne_upload_rejects_workbooks_without_in_service_records():
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = 'GNE In Service'
+    sheet.append(['Code Site'])
+    workbook_bytes = BytesIO()
+    workbook.save(workbook_bytes)
+    workbook_bytes.seek(0)
+
+    response = create_app().test_client().post('/upload_gne', data={
+        'file': (workbook_bytes, 'gne.xlsx'),
+    }, content_type='multipart/form-data')
+
+    assert response.status_code == 400
+    assert response.get_json()['error'] == 'The workbook contains no in-service GNE records'
 
 
 def test_gne_api_keeps_parallel_circuits_with_independent_performance_and_frequency():
@@ -565,6 +634,45 @@ def test_parse_nokia_link_table_normalizes_wilaya_aliases():
     assert [link['wilaya'] for link in links] == ['Oum El Bouaghi', 'Bordj Bou Arreridj']
 
 
+def test_parse_nokia_link_table_prefers_matching_endpoint_wilaya_over_zone():
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = 'Link Table'
+    sheet.append([
+        'Zone', 'Link Name', 'Sub Link Name', 'Site Name A', 'Site Name B',
+        'Frequency Bands', 'ODU Type', 'Radio Capacity Mbps',
+        'Reference Channel Spacing (MHz)', 'Tx Frequency (KHz)',
+        'Rx Frequency (KHz)', 'Interface Type', 'Link Configuration',
+        'Enabled Modulations',
+    ])
+    sheet.append([
+        'Tiaret', 'O29X116<>O29X101', 'O29X116<>O29X101 - 15 Ghz',
+        'O29X116', 'O29X101', '15 Ghz', 'MPT-HC', '85.885', '28',
+        '15299000', '14879000', 'Port', '1+0', 'QAM',
+    ])
+    sheet.append([
+        'Tiaret', 'O14X001<>O29X101', 'O14X001<>O29X101 - 15 Ghz',
+        'O14X001', 'O29X101', '15 Ghz', 'MPT-HC', '85.885', '28',
+        '15299000', '14879000', 'Port', '1+0', 'QAM',
+    ])
+    sheet.append([
+        'Tiaret', 'O29X101<>O20S236', 'O29X101<>O20S236 - 15 Ghz',
+        'O29X101', 'O20S236', '15 Ghz', 'MPT-HC', '85.885', '28',
+        '15299000', '14879000', 'Port', '1+0', 'QAM',
+    ])
+    sheet.append([
+        'Saida', 'O20S236<>O29X101', 'O20S236<>O29X101 - 15 Ghz',
+        'Site 236', 'Site 101', '15 Ghz', 'MPT-HC', '85.885', '28',
+        '15299000', '14879000', 'Port', '1+0', 'QAM',
+    ])
+    output = BytesIO()
+    workbook.save(output)
+
+    links = parse_nokia_link_table(output.getvalue())
+
+    assert [link['wilaya'] for link in links] == ['Mascara', 'Tiaret', 'Mascara', 'Saida']
+
+
 def test_parse_nokia_link_table_keeps_board_fields_blank_when_not_available():
     workbook = openpyxl.Workbook()
     sheet = workbook.active
@@ -601,6 +709,38 @@ def test_parse_nokia_congestion_uses_count_column_for_drop_percentage():
 
     assert len(data['links']) == 1
     assert data['links'][0]['drop'] == 25.0
+
+
+def test_parse_nokia_congestion_prefers_matching_endpoint_wilaya_over_zone():
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = 'nfm-p LINK TABLE'
+    for row in [
+        ['report'],
+        ['generated'],
+        ['metadata'],
+        ['Link_ID', 'Network', 'Zone', 'Link_Name', 'Link_Capacity_MBPS',
+         'Radio Interface', 'Interface_Type', 'Operational State',
+         'Site_Name_A', 'Site_Name_B', 'Max_Throughput', 'Max_BW',
+         'Count', 'Count_Congestion'],
+        ['LK-001', 'Backhaul', 'Tiaret', 'O29X116<>O29X101', '', '', '',
+         '', 'O29X116', 'O29X101', '100', '75', '48', '1'],
+        ['LK-002', 'Backhaul', 'Tiaret', 'O14X001<>O29X101', '', '', '',
+         '', 'O14X001', 'O29X101', '100', '75', '48', '1'],
+        ['LK-003', 'Backhaul', 'Tiaret', 'O29X101<>O20S236', '', '', '',
+         '', 'O29X101', 'O20S236', '100', '75', '48', '1'],
+        ['LK-004', 'Backhaul', 'Saida', 'O20S236<>O29X101', '', '', '',
+         '', 'Site 236', 'Site 101', '100', '75', '48', '1'],
+    ]:
+        sheet.append(row)
+    output = BytesIO()
+    workbook.save(output)
+
+    data = parse_nokia_congestion_excel(output.getvalue())
+
+    assert [link['wilaya'] for link in data['links']] == [
+        'Mascara', 'Tiaret', 'Mascara', 'Saida'
+    ]
 
 
 def test_global_gne_routes_over_nokia_name_only_links_with_nokia_congestion():

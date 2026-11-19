@@ -14,6 +14,7 @@ from flask import Flask, jsonify, render_template, request, send_file
 from parser import (
     add_ota_upgrade_plans,
     find_gne_routes,
+    load_ota_frequency_plan,
     parse_congestion_excel,
     parse_csv_to_links,
     parse_gne_in_service_excel,
@@ -64,6 +65,16 @@ def create_app() -> Flask:
     def index():
         """Serve the main dashboard page."""
         return render_template('index.html')
+
+    @app.route('/alpha/frequency-plan')
+    def alpha_frequency_plan():
+        """Return the OTA frequency plan used by the Alpha design workspace."""
+        try:
+            plan_path = os.path.join(app.root_path, 'Frequencies_OTA.csv')
+            return jsonify(load_ota_frequency_plan(plan_path))
+        except (OSError, ValueError, KeyError) as e:
+            app.logger.exception('Could not load the OTA frequency plan')
+            return jsonify({'error': 'Could not load Frequencies_OTA.csv: ' + str(e)}), 500
 
     @app.route('/upload', methods=['POST'])
     def upload():
@@ -154,6 +165,8 @@ def create_app() -> Flask:
             return jsonify({'error': 'File must be Excel (.xlsx or .xls)'}), 400
         try:
             gnes = parse_gne_in_service_excel(file.read())
+            if not gnes:
+                return jsonify({'error': 'The workbook contains no in-service GNE records'}), 400
             return jsonify(gnes)
         except ImportError as e:
             return jsonify({'error': str(e)}), 500
@@ -189,6 +202,8 @@ def create_app() -> Flask:
             else:
                 # Backwards compatible fallback for clients without session support.
                 links, gnes = payload.get('links') or [], payload.get('gnes') or []
+            if not gnes:
+                return jsonify({'error': 'Upload a GNE workbook before searching routes'}), 400
             routes = find_gne_routes(
                 links,
                 gnes,

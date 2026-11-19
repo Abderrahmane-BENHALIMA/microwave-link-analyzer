@@ -7,6 +7,7 @@ import pandas as pd
 import re
 import csv
 import os
+import unicodedata
 from io import StringIO, BytesIO
 
 _WILAYA_CODES_CACHE = {}
@@ -155,6 +156,61 @@ def get_pla_id(row):
     sk = row.get('Sink PLA ID', '') or ''
     return src or sk or '—'
 
+def is_valid_protect_type(value):
+    """Check if protect type value has real data (not empty, none, or /)."""
+    if value is None or value == '':
+        return False
+    s = str(value).strip()
+    return s != '' and s != '/' and s.lower() != 'none'
+
+def calculate_protection_from_protect_type(src_protect, sk_protect, count):
+    """
+    Calculate protection based on Source Protect Type and Sink Protect Type columns.
+    
+    Rules:
+    - If at least one of the protect type columns has real data (not none or /):
+      - If only one has data, use that as protection type
+      - If count is 2, keep as 1+0 (no duplication)
+      - If count is 4, count as 2*(protection type)
+      - If count is 6, count as 3*(protection type)
+      - If no pair (count is 1), keep protection as is from columns
+    - If both are none or /, use old duplication method: count+0
+    """
+    src_valid = is_valid_protect_type(src_protect)
+    sk_valid = is_valid_protect_type(sk_protect)
+    
+    # If both are invalid (none or /), use old duplication method
+    if not src_valid and not sk_valid:
+        return f"{count}+0"
+    
+    # At least one has valid data
+    # Determine the protection type to use
+    protect_type = None
+    if src_valid and sk_valid:
+        # Both have data - use source as primary
+        protect_type = str(src_protect).strip()
+    elif src_valid:
+        protect_type = str(src_protect).strip()
+    else:
+        protect_type = str(sk_protect).strip()
+    
+    # Calculate based on count
+    if count == 1:
+        # No pair, keep protection as is
+        return protect_type
+    elif count == 2:
+        # One pair, return protection type as-is (e.g., 1+1(SD))
+        return protect_type
+    elif count == 4:
+        # Count as 2*(protection type)
+        return f"2*({protect_type})"
+    elif count == 6:
+        # Count as 3*(protection type)
+        return f"3*({protect_type})"
+    else:
+        # For other counts, use old method
+        return f"{count}+0"
+
 def normalize_wilaya_name(value):
     """Normalize common Nokia wilaya aliases to the canonical names in Wilayas.csv."""
     if value is None or pd.isna(value):
@@ -250,6 +306,35 @@ def get_wilaya_from_link_name(link_name, wilayas_map):
     
     return None
 
+def resolve_link_wilaya(link_name, wilayas_map, reported_wilaya=None, endpoint_a=None, endpoint_b=None):
+    """Keep the reported wilaya only when a link endpoint belongs to it."""
+    wilaya_a = get_wilaya_from_link_name(endpoint_a, wilayas_map)
+    wilaya_b = get_wilaya_from_link_name(endpoint_b, wilayas_map)
+    reported = normalize_wilaya_name(reported_wilaya)
+
+    def wilaya_key(value):
+        decomposed = unicodedata.normalize('NFKD', normalize_wilaya_name(value)).casefold()
+        return ''.join(char for char in decomposed if char.isalnum())
+
+    reported_key = wilaya_key(reported)
+    link_wilayas = []
+    for code in re.findall(r'(?<![A-Z0-9])([OAC]\d{2})', str(link_name or '').upper()):
+        wilaya = wilayas_map.get(code)
+        if wilaya and wilaya not in link_wilayas:
+            link_wilayas.append(wilaya)
+
+    endpoint_wilayas = [wilaya for wilaya in (wilaya_a, wilaya_b) if wilaya]
+    if reported_key and any(
+        wilaya_key(wilaya) == reported_key
+        for wilaya in link_wilayas + endpoint_wilayas
+    ):
+        return reported
+
+    return (
+        (link_wilayas or endpoint_wilayas or [reported])[0]
+        or '—'
+    )
+
 def merge_variant_data(main_record, variants):
     """Merge data from variant records into the main record to fill missing fields."""
     if not variants:
@@ -265,6 +350,7 @@ def merge_variant_data(main_record, variants):
         'srcTx', 'skTx', 'srcRx', 'skRx',
         'srcGuarE1', 'skGuarE1',
         'srcPLAId', 'skPLAId', 'srcPLAType', 'skPLAType',
+        'srcProtectType', 'skProtectType',
     ]
     
     # Merge simple fields
@@ -319,6 +405,11 @@ def deduplicate_by_link_name(records):
         count = 1 + len(record.get('variants', []))
         if record.get('vendor') == 'Nokia' and record.get('nokiaConfig'):
             record['protection'] = record['nokiaConfig']
+        elif record.get('vendor') == 'Huawei':
+            # Use new protection logic for Huawei based on Protect Type columns
+            src_protect = record.get('srcProtectType', '')
+            sk_protect = record.get('skProtectType', '')
+            record['protection'] = calculate_protection_from_protect_type(src_protect, sk_protect, count)
         elif not record.get('protection'):
             record['protection'] = f"{count}+0"
 
@@ -385,12 +476,16 @@ def parse_csv_to_links(csv_text):
                 'Source Equipment Information', 'Sink Equipment Information',
                 'Source Station Type', 'Sink Station Type',
                 'Source NE Frequency (MHz)', 'Sink NE Frequency (MHz)',
-                'Source XPIC Polarization Direction', 'Sink XPIC Polarization Direction']
+                'Source XPIC Polarization Direction', 'Sink XPIC Polarization Direction',
+                'Source Protect Type', 'Sink Protect Type']
     for col in required:
         if col not in df.columns:
             df[col] = ''
 
     wilayas_map = load_wilayas_mapping()
+    ota_plan = load_ota_frequency_plan(
+        os.path.join(os.path.dirname(__file__), 'Frequencies_OTA.csv')
+    )
     links = []
     for _, row in df.iterrows():
         src_freq = row.get('Source Frequency(GHz)', '') or ''
@@ -402,25 +497,38 @@ def parse_csv_to_links(csv_text):
 
         source_odu_range = row.get('Source ODU Frequency Range(MHz)', '') or ''
         sink_odu_range = row.get('Sink ODU Frequency Range(MHz)', '') or ''
-        source_freq_mhz, sink_freq_mhz = resolve_link_frequency_pair(
-            row.get('Source NE Frequency (MHz)', ''),
-            row.get('Sink NE Frequency (MHz)', ''),
-            source_odu_range,
-            sink_odu_range,
+        freqKey = get_freq_key(src_freq) or get_freq_key(sk_freq)
+        if freqKey is None:
+            freqKey = (
+                infer_freq_from_mhz(row.get('Source NE Frequency (MHz)', ''))
+                or infer_freq_from_mhz(row.get('Sink NE Frequency (MHz)', ''))
+            )
+        source_ne_frequency = row.get('Source NE Frequency (MHz)', '')
+        sink_ne_frequency = row.get('Sink NE Frequency (MHz)', '')
+        current_cs = src_radio.get('bw') or sk_radio.get('bw')
+        ota_frequency_pair = infer_missing_frequency_from_ota(
+            source_ne_frequency, sink_ne_frequency, current_cs, freqKey, ota_plan
         )
+        if ota_frequency_pair:
+            source_freq_mhz, sink_freq_mhz = ota_frequency_pair
+        else:
+            source_freq_mhz, sink_freq_mhz = resolve_link_frequency_pair(
+                source_ne_frequency,
+                sink_ne_frequency,
+                source_odu_range,
+                sink_odu_range,
+            )
 
         # Determine frequency key: first try the GHz fields, then resolved MHz values.
-        freqKey = get_freq_key(src_freq) or get_freq_key(sk_freq)
         if freqKey is None:
             freqKey = infer_freq_from_mhz(source_freq_mhz) or infer_freq_from_mhz(sink_freq_mhz)
 
         source_ne = row.get('Source NE Name', '—')
         sink_ne = row.get('Sink NE Name', '—')
         link_name = (normalize_short_link_name(row.get('Link Name', ''), source_ne, sink_ne) or '—').replace(' ', '')
-        wilaya = get_wilaya_from_link_name(link_name, wilayas_map) or \
-                 get_wilaya_from_link_name(source_ne, wilayas_map) or \
-                 get_wilaya_from_link_name(sink_ne, wilayas_map) or '—'
-        wilaya = normalize_wilaya_name(wilaya)
+        wilaya = resolve_link_wilaya(
+            link_name, wilayas_map, endpoint_a=source_ne, endpoint_b=sink_ne
+        )
         source_station, sink_station = resolve_station_types(
             row.get('Source Station Type', ''),
             row.get('Sink Station Type', ''),
@@ -447,6 +555,8 @@ def parse_csv_to_links(csv_text):
             'skStation': sink_station,
             'srcFreqMHz': source_freq_mhz or '—',
             'skFreqMHz': sink_freq_mhz or '—',
+            'srcFreqPredicted': bool(ota_frequency_pair and not parse_frequency_values(source_ne_frequency)),
+            'skFreqPredicted': bool(ota_frequency_pair and not parse_frequency_values(sink_ne_frequency)),
             'srcOduFreqRange': source_odu_range,
             'skOduFreqRange': sink_odu_range,
             'srcXPICPolarization': row.get('Source XPIC Polarization Direction', '—'),
@@ -465,6 +575,8 @@ def parse_csv_to_links(csv_text):
             'skPLAId': row.get('Sink PLA ID', ''),
             'srcPLAType': row.get('Source PLA Type', ''),
             'skPLAType': row.get('Sink PLA Type', ''),
+            'srcProtectType': row.get('Source Protect Type', ''),
+            'skProtectType': row.get('Sink Protect Type', ''),
         }
         links.append(link)
     return deduplicate_by_link_name(links)
@@ -814,12 +926,13 @@ def parse_nokia_link_table(file_bytes):
         channel_spacing = parse_float(value(row, 'Reference Channel Spacing (MHz)'))
         interface_type = value(row, 'Interface Type')
         norm_link_name = re.sub(r'\s+', '', link_name)
-        wilaya = normalize_wilaya_name(value(row, 'Zone'))
-        if not wilaya or wilaya == '—':
-            wilaya = get_wilaya_from_link_name(norm_link_name, wilayas_map) or \
-                     get_wilaya_from_link_name(value(row, 'Site Name A'), wilayas_map) or \
-                     get_wilaya_from_link_name(value(row, 'Site Name B'), wilayas_map) or '—'
-            wilaya = normalize_wilaya_name(wilaya)
+        wilaya = resolve_link_wilaya(
+            norm_link_name,
+            wilayas_map,
+            reported_wilaya=value(row, 'Zone'),
+            endpoint_a=value(row, 'Site Name A'),
+            endpoint_b=value(row, 'Site Name B'),
+        )
         links.append({
             'vendor': 'Nokia',
             'linkName': norm_link_name,
@@ -904,6 +1017,7 @@ def parse_nokia_congestion_excel(file_bytes):
         column(name)
     count_key = normalize_column_name('Count')
     count_column = columns.get(count_key)
+    wilayas_map = load_wilayas_mapping()
     links = []
     for _, row in frame.iterrows():
         link_name = re.sub(r'\s+', '', str(row.get(column('Link_Name'), '') or '').strip())
@@ -939,12 +1053,21 @@ def parse_nokia_congestion_excel(file_bytes):
             else:
                 drop_val = None
 
+        source_ne = str(row.get(column('Site_Name_A'), '') or '').strip() or '—'
+        sink_ne = str(row.get(column('Site_Name_B'), '') or '').strip() or '—'
+        wilaya = resolve_link_wilaya(
+            link_name,
+            wilayas_map,
+            reported_wilaya=row.get(column('Zone'), ''),
+            endpoint_a=source_ne,
+            endpoint_b=sink_ne,
+        )
         links.append({
             'vendor': 'Nokia',
-            'wilaya': normalize_wilaya_name(row.get(column('Zone'), '') or ''),
+            'wilaya': wilaya,
             'linkName': link_name,
-            'srcNE': str(row.get(column('Site_Name_A'), '') or '').strip() or '—',
-            'sinkNE': str(row.get(column('Site_Name_B'), '') or '').strip() or '—',
+            'srcNE': source_ne,
+            'sinkNE': sink_ne,
             'bwUtil': bw_util_val,
             'bwKbps': bw_kbps_val,
             'throughputMbps': bw_kbps_val if not is_no_traffic else 'NA',
@@ -980,19 +1103,78 @@ def frequency_value_matches(value, candidates, tolerance=0.1):
     return any(abs(number - candidate) <= tolerance for number in numbers for candidate in candidates)
 
 
-def resolve_link_frequency_pair(source_ne_mhz, sink_ne_mhz, source_odu_range, sink_odu_range):
-    """Fill source/sink MHz values from NE fields or ODU range fields."""
+def infer_missing_frequency_from_ota(source_ne_mhz, sink_ne_mhz, current_cs, freq_key, ota_plan):
+    """Return a uniquely matched OTA channel when exactly one NE frequency is defined."""
+    source_values = parse_frequency_values(source_ne_mhz)
+    sink_values = parse_frequency_values(sink_ne_mhz)
+    if bool(source_values) == bool(sink_values) or current_cs is None or not ota_plan:
+        return None
+
+    defined_frequency = source_values[0] if source_values else sink_values[0]
+    try:
+        spacing = float(normalize_ota_cs(current_cs))
+    except (TypeError, ValueError):
+        return None
+
+    bands = ota_plan.get('bands', [])
+    if freq_key:
+        preferred_bands = [
+            band for band in bands if str(freq_key) in band.get('name', '')
+        ]
+        if preferred_bands:
+            bands = preferred_bands
+
+    counterparts = set()
+    for band in bands:
+        for channel in band.get('rows', {}).get(f'{spacing:.1f}', []):
+            if abs(channel['low'] - defined_frequency) <= 0.1:
+                counterparts.add(channel['high'])
+            elif abs(channel['high'] - defined_frequency) <= 0.1:
+                counterparts.add(channel['low'])
+
+    if len(counterparts) != 1:
+        return None
+    counterpart = counterparts.pop()
+    if source_values:
+        return source_values[0], counterpart
+    return counterpart, sink_values[0]
+
+
+def resolve_link_frequency_pair(
+    source_ne_mhz,
+    sink_ne_mhz,
+    source_odu_range,
+    sink_odu_range,
+    current_cs=None,
+    freq_key=None,
+    ota_plan=None,
+):
+    """Resolve missing NE frequencies from OTA channels before using ODU ranges."""
     source_values = parse_frequency_values(source_ne_mhz)
     sink_values = parse_frequency_values(sink_ne_mhz)
     if source_values and sink_values:
         return source_values[0], sink_values[0]
 
+    ota_frequency_pair = infer_missing_frequency_from_ota(
+        source_ne_mhz, sink_ne_mhz, current_cs, freq_key, ota_plan
+    )
+    if ota_frequency_pair:
+        return ota_frequency_pair
+
     source_range_values = parse_frequency_values(source_odu_range)
     if len(source_range_values) >= 2:
+        if source_values:
+            return source_values[0], source_range_values[1]
+        if sink_values:
+            return source_range_values[0], sink_values[0]
         return source_range_values[0], source_range_values[1]
 
     sink_range_values = parse_frequency_values(sink_odu_range)
     if len(sink_range_values) >= 2:
+        if source_values:
+            return source_values[0], sink_range_values[0]
+        if sink_values:
+            return sink_range_values[1], sink_values[0]
         return sink_range_values[1], sink_range_values[0]
 
     return source_ne_mhz, sink_ne_mhz
