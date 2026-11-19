@@ -85,26 +85,64 @@ function markFileRestored(persist) {
 }
 
 async function restoreSavedFiles() {
+    const overlay = $('startupLoadingOverlay');
+    const appShell = document.querySelector('.app');
+    const appWasInert = appShell?.inert || false;
+    const message = $('startupLoadingMessage');
+    const progress = $('startupLoadingProgress');
     try {
         const saved = await getSavedFiles();
         if (!saved.length) return;
-        const restoreUpload = (id, uploader) => {
-            const entry = saved.find(item => item.id === id);
-            if (!entry || !entry.file) return;
+        const uploaders = [
+            ['mlr', uploadMLR],
+            ['huaweiCongestion', uploadCongestion],
+            ['nokiaLinks', uploadNokiaLinkTable],
+            ['nokiaCongestion', uploadNokiaCongestion],
+            ['gne', uploadGneWorkbook],
+        ];
+        const savedUploads = uploaders.flatMap(([id, uploader]) => {
+            const entry = saved.find(item => item.id === id && item.file);
+            return entry ? [{ entry, uploader }] : [];
+        });
+        if (!savedUploads.length) return;
+
+        if (overlay) {
+            overlay.classList.remove('hidden');
+            appShell.inert = true;
+            appShell.setAttribute('aria-busy', 'true');
+            overlay.focus();
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        }
+        if (progress) {
+            progress.max = savedUploads.length;
+            progress.value = 0;
+        }
+
+        let completed = 0;
+        const restoreUpload = ({ entry, uploader }) => {
             const restoredFile = new File([entry.file], entry.name, { type: entry.type, lastModified: entry.lastModified });
-            uploader(restoredFile, false);
+            return Promise.resolve()
+                .then(() => uploader(restoredFile, false))
+                .finally(() => {
+                    completed += 1;
+                    if (progress) progress.value = completed;
+                    if (message) message.textContent = `Restoring saved reports (${completed} of ${savedUploads.length})…`;
+                });
         };
-        restoreUpload('mlr', uploadMLR);
-        restoreUpload('huaweiCongestion', uploadCongestion);
-        restoreUpload('nokiaLinks', uploadNokiaLinkTable);
-        restoreUpload('nokiaCongestion', uploadNokiaCongestion);
-        restoreUpload('gne', uploadGneWorkbook);
         const indicator = $('localFilesStatus');
         if (indicator) indicator.textContent = 'Restoring files saved in this browser…';
+        if (message) message.textContent = `Restoring ${savedUploads.length} saved report${savedUploads.length === 1 ? '' : 's'}…`;
+        await Promise.allSettled(savedUploads.map(restoreUpload));
     } catch (error) {
         const indicator = $('localFilesStatus');
         if (indicator) indicator.textContent = 'Could not restore saved files';
         showToast('Could not restore locally saved files: ' + error.message, 'error');
+    } finally {
+        if (overlay) overlay.classList.add('hidden');
+        if (appShell) {
+            appShell.inert = appWasInert;
+            appShell.removeAttribute('aria-busy');
+        }
     }
 }
 
@@ -123,6 +161,8 @@ const freqOrder = ['7', '15', '18', '26', '38', '42', '81'];
 //  DOM REFS
 // ============================================================
 const $ = id => document.getElementById(id);
+const currentYearElement = $('currentYear');
+if (currentYearElement) currentYearElement.textContent = String(new Date().getFullYear());
 const fileInputMLR = $('fileInputMLR');
 const fileInputCongestion = $('fileInputCongestion');
 const fileInputNokiaLinkTable = $('fileInputNokiaLinkTable');
@@ -151,6 +191,15 @@ const wilayaSearchInput = $('wilayaSearchInput');
 const wilayaSelectAllBtn = $('wilayaSelectAllBtn');
 const wilayaClearAllBtn = $('wilayaClearAllBtn');
 const wilayaOptionsList = $('wilayaOptionsList');
+const wilayaChartMultiselect = $('wilayaChartMultiselect');
+const wilayaChartDropdownBtn = $('wilayaChartDropdownBtn');
+const wilayaChartDropdownLabel = $('wilayaChartDropdownLabel');
+const wilayaChartDropdownMenu = $('wilayaChartDropdownMenu');
+const wilayaChartSearchInput = $('wilayaChartSearchInput');
+const wilayaChartSelectAllBtn = $('wilayaChartSelectAllBtn');
+const wilayaChartClearAllBtn = $('wilayaChartClearAllBtn');
+const wilayaChartOptionsList = $('wilayaChartOptionsList');
+const wilayaChartResetBtn = $('wilayaChartResetBtn');
 let selectedWilayas = new Set();
 const wilayaScaleToggleBtn = $('wilayaScaleToggleBtn');
 const wilayaScaleIcon = $('wilayaScaleIcon');
@@ -196,10 +245,19 @@ const statFreqs = $('statFreqs');
 const statPLA = $('statPLA');
 const statPorts = $('statPorts');
 const statCongested = $('statCongested');
+const overviewSection = $('overviewSection');
+const overviewTab = $('overviewTab');
 const analysisTab = $('analysisTab');
 const gneTab = $('gneTab');
+const backhaulTab = $('backhaulTab');
+const uploadsTab = $('uploadsTab');
 const analysisView = $('analysisView');
 const gneExplorer = $('gneExplorer');
+const overviewEmpty = $('overviewEmpty');
+const overviewMetrics = $('overviewMetrics');
+const linksEmpty = $('linksEmpty');
+if (overviewSection && overviewEmpty) overviewSection.append(overviewEmpty);
+if (overviewSection && overviewMetrics) overviewSection.append(overviewMetrics);
 const gneFileInput = $('gneFileInput');
 const gneUploadBtn = $('gneUploadBtn');
 const gneSiteSearch = $('gneSiteSearch');
@@ -361,15 +419,8 @@ function handleSystemStatusActivate() {
     const info = describeAnalysisState(state);
     const isReady = state.links > 0 && state.congestion > 0;
     showToast(info.detail, statusError ? 'error' : (isReady ? 'success' : 'info'));
-    if (!isReady && uploadSection) {
-        uploadSection.classList.remove('hidden');
-        if (toggleUploadsLabel) toggleUploadsLabel.textContent = 'Hide Upload Dropzones';
-        if (toggleUploadsIcon) toggleUploadsIcon.style.transform = 'rotate(180deg)';
-    }
-    const target = isReady ? cardContainer : (uploadSection && !uploadSection.classList.contains('hidden') ? uploadZoneMLR : cardContainer);
-    if (target && typeof target.scrollIntoView === 'function') {
-        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
+    switchAnalyzerView(isReady ? 'analysis' : 'uploads');
+    if (isReady && searchInput) requestAnimationFrame(() => searchInput.focus());
 }
 
 // ============================================================
@@ -382,7 +433,7 @@ function uploadMLR(file, persist = true) {
     beginUploadStatus('the MLR CSV');
     const formData = new FormData();
     formData.append('file', file);
-    fetch('/upload', { method: 'POST', body: formData })
+    return fetch('/upload', { method: 'POST', body: formData })
         .then(r => r.json())
         .then(data => {
             if (data.error) {
@@ -413,7 +464,7 @@ function uploadCongestion(file, persist = true) {
     beginUploadStatus('the Huawei congestion file');
     const formData = new FormData();
     formData.append('file', file);
-    fetch('/upload_congestion', { method: 'POST', body: formData })
+    return fetch('/upload_congestion', { method: 'POST', body: formData })
         .then(r => r.json())
         .then(data => {
             if (data.error) {
@@ -441,7 +492,7 @@ function uploadNokiaLinkTable(file, persist = true) {
     beginUploadStatus('the Nokia Link Table');
     const formData = new FormData();
     formData.append('file', file);
-    fetch('/upload_nokia_link_table', { method: 'POST', body: formData })
+    return fetch('/upload_nokia_link_table', { method: 'POST', body: formData })
         .then(r => r.json())
         .then(data => {
             if (data.error) {
@@ -471,7 +522,7 @@ function uploadNokiaCongestion(file, persist = true) {
     beginUploadStatus('the Nokia congestion file');
     const formData = new FormData();
     formData.append('file', file);
-    fetch('/upload_nokia_congestion', { method: 'POST', body: formData })
+    return fetch('/upload_nokia_congestion', { method: 'POST', body: formData })
         .then(r => r.json())
         .then(data => {
             if (data.error) {
@@ -612,49 +663,51 @@ function renderAll() {
     renderWilayaCongestionChart(mergedData);
     // Then apply filters (which will update everything including stats/charts)
     applyFiltersAndRender();
+    if (overviewEmpty) overviewEmpty.classList.toggle('hidden', mergedData.length > 0);
+    if (linksEmpty) linksEmpty.classList.add('hidden');
     controlsWrap.classList.remove('hidden');
     cardContainer.classList.remove('hidden');
     chartCard.classList.remove('hidden');
     congestionCard.classList.remove('hidden');
     statsRow.classList.remove('hidden');
-    const hasHuaweiMLR = allData.some(link => (link.vendor || 'Huawei') !== 'Nokia');
-    const hasHuaweiCongestion = Boolean(congestionData.huawei && congestionData.huawei.links && congestionData.huawei.links.length);
-    const hasNokiaLinks = allData.some(link => link.vendor === 'Nokia');
-    const hasNokiaCongestion = Boolean(congestionData.nokia && congestionData.nokia.links && congestionData.nokia.links.length);
-
-    const allFourUploaded = hasHuaweiMLR && hasHuaweiCongestion && hasNokiaLinks && hasNokiaCongestion;
-
     if (toggleUploadsBtn) {
         toggleUploadsBtn.classList.remove('hidden');
-    }
-    if (uploadSection && allFourUploaded) {
-        uploadSection.classList.add('hidden');
-        if (toggleUploadsLabel) toggleUploadsLabel.textContent = 'Re-upload Reports';
+        if (toggleUploadsLabel) toggleUploadsLabel.textContent = 'Manage reports';
         if (toggleUploadsIcon) toggleUploadsIcon.style.transform = '';
-    } else if (uploadSection && !uploadSection.classList.contains('hidden')) {
-        if (toggleUploadsLabel) toggleUploadsLabel.textContent = 'Hide Upload Dropzones';
-        if (toggleUploadsIcon) toggleUploadsIcon.style.transform = 'rotate(180deg)';
     }
 }
 
 function updateWilayaDropdownLabel() {
-    if (!wilayaDropdownLabel) return;
     const count = selectedWilayas.size;
+    let label = 'All Wilayas';
+    let title = 'Filter by Wilayas';
     if (count === 0) {
-        wilayaDropdownLabel.textContent = 'All Wilayas';
-        if (wilayaDropdownBtn) wilayaDropdownBtn.title = 'Filter by Wilayas';
+        label = 'All Wilayas';
     } else if (count === 1) {
         const name = [...selectedWilayas][0];
-        wilayaDropdownLabel.textContent = name;
-        if (wilayaDropdownBtn) wilayaDropdownBtn.title = `Wilaya: ${name}`;
+        label = name;
+        title = `Wilaya: ${name}`;
     } else if (count === 2) {
         const names = [...selectedWilayas].join(', ');
-        wilayaDropdownLabel.textContent = names;
-        if (wilayaDropdownBtn) wilayaDropdownBtn.title = `Wilayas: ${names}`;
+        label = names;
+        title = `Wilayas: ${names}`;
     } else {
-        wilayaDropdownLabel.textContent = `${count} Wilayas selected`;
-        if (wilayaDropdownBtn) wilayaDropdownBtn.title = `Wilayas (${count}): ${[...selectedWilayas].join(', ')}`;
+        label = `${count} Wilayas selected`;
+        title = `Wilayas (${count}): ${[...selectedWilayas].join(', ')}`;
     }
+    if (wilayaDropdownLabel) wilayaDropdownLabel.textContent = label;
+    if (wilayaDropdownBtn) wilayaDropdownBtn.title = title;
+    if (wilayaChartDropdownLabel) wilayaChartDropdownLabel.textContent = label;
+    if (wilayaChartDropdownBtn) wilayaChartDropdownBtn.title = title;
+}
+
+function syncWilayaCheckboxes() {
+    [wilayaOptionsList, wilayaChartOptionsList].forEach(optionsList => {
+        if (!optionsList) return;
+        optionsList.querySelectorAll('input[type="checkbox"]').forEach(checkbox => {
+            checkbox.checked = selectedWilayas.has(checkbox.value);
+        });
+    });
 }
 
 function updateCongestionDropdownLabel() {
@@ -677,10 +730,10 @@ function updateCongestionDropdownLabel() {
     }
 }
 
-function filterWilayaOptions(query) {
-    if (!wilayaOptionsList) return;
+function filterWilayaOptions(query, optionsList = wilayaOptionsList) {
+    if (!optionsList) return;
     const q = (query || '').trim().toLowerCase();
-    const items = wilayaOptionsList.querySelectorAll('.multiselect-option');
+    const items = optionsList.querySelectorAll('.multiselect-option');
     let visibleCount = 0;
     items.forEach(item => {
         const name = item.dataset.wilaya ? item.dataset.wilaya.toLowerCase() : '';
@@ -691,13 +744,13 @@ function filterWilayaOptions(query) {
             item.classList.add('hidden');
         }
     });
-    let emptyEl = wilayaOptionsList.querySelector('.multiselect-empty');
+    let emptyEl = optionsList.querySelector('.multiselect-empty');
     if (visibleCount === 0) {
         if (!emptyEl) {
             emptyEl = document.createElement('div');
             emptyEl.className = 'multiselect-empty';
             emptyEl.textContent = 'No matching wilayas';
-            wilayaOptionsList.appendChild(emptyEl);
+            optionsList.appendChild(emptyEl);
         }
         emptyEl.classList.remove('hidden');
     } else if (emptyEl) {
@@ -727,49 +780,53 @@ function populateWilayaFilter() {
         }
     }
 
-    wilayaOptionsList.innerHTML = '';
+    const optionLists = [wilayaOptionsList, wilayaChartOptionsList].filter(Boolean);
+    optionLists.forEach(optionsList => { optionsList.innerHTML = ''; });
     if (availableWilayas.length === 0) {
-        wilayaOptionsList.innerHTML = '<div class="multiselect-empty">No wilayas available</div>';
+        optionLists.forEach(optionsList => {
+            optionsList.innerHTML = '<div class="multiselect-empty">No wilayas available</div>';
+        });
         updateWilayaDropdownLabel();
         return;
     }
 
-    availableWilayas.forEach(w => {
-        const label = document.createElement('label');
-        label.className = 'multiselect-option';
-        label.dataset.wilaya = w;
+    optionLists.forEach(optionsList => {
+        availableWilayas.forEach(w => {
+            const label = document.createElement('label');
+            label.className = 'multiselect-option';
+            label.dataset.wilaya = w;
 
-        const checkbox = document.createElement('input');
-        checkbox.type = 'checkbox';
-        checkbox.value = w;
-        checkbox.checked = selectedWilayas.has(w);
-        checkbox.addEventListener('change', (e) => {
-            if (e.target.checked) {
-                selectedWilayas.add(w);
-            } else {
-                selectedWilayas.delete(w);
-            }
-            updateWilayaDropdownLabel();
-            currentPage = 1;
-            applyFiltersAndRender();
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.value = w;
+            checkbox.checked = selectedWilayas.has(w);
+            checkbox.addEventListener('change', event => {
+                if (event.target.checked) selectedWilayas.add(w);
+                else selectedWilayas.delete(w);
+                syncWilayaCheckboxes();
+                updateWilayaDropdownLabel();
+                currentPage = 1;
+                applyFiltersAndRender();
+            });
+
+            const nameSpan = document.createElement('span');
+            nameSpan.className = 'opt-name';
+            nameSpan.textContent = w;
+
+            const countSpan = document.createElement('span');
+            countSpan.className = 'opt-count';
+            countSpan.textContent = wilayaCounts[w];
+
+            label.append(checkbox, nameSpan, countSpan);
+            optionsList.appendChild(label);
         });
-
-        const nameSpan = document.createElement('span');
-        nameSpan.className = 'opt-name';
-        nameSpan.textContent = w;
-
-        const countSpan = document.createElement('span');
-        countSpan.className = 'opt-count';
-        countSpan.textContent = wilayaCounts[w];
-
-        label.appendChild(checkbox);
-        label.appendChild(nameSpan);
-        label.appendChild(countSpan);
-        wilayaOptionsList.appendChild(label);
     });
 
     if (wilayaSearchInput && wilayaSearchInput.value) {
-        filterWilayaOptions(wilayaSearchInput.value);
+        filterWilayaOptions(wilayaSearchInput.value, wilayaOptionsList);
+    }
+    if (wilayaChartSearchInput && wilayaChartSearchInput.value) {
+        filterWilayaOptions(wilayaChartSearchInput.value, wilayaChartOptionsList);
     }
     updateWilayaDropdownLabel();
 }
@@ -1214,9 +1271,9 @@ function renderWilayaCongestionChart(links) {
                         const yPos = (datapoint.y) * (height / chart.data.labels.length) + top + height / chart.data.labels.length / 2;
 
                         ctx.fillStyle = isDark ? '#ffffff' : '#000000';
-                        ctx.globalAlpha = 0.8;
+                        ctx.globalBackhaul = 0.8;
                         ctx.fillText(String(value), xPos, yPos);
-                        ctx.globalAlpha = 1;
+                        ctx.globalBackhaul = 1;
                     });
                 });
             }
@@ -1548,6 +1605,752 @@ function renderResults(items, totalCount) {
     cardContainer.classList.remove('hidden');
 }
 
+function makeDisplayReport(title, sections) {
+    return {
+        title,
+        sections: sections
+            .map(section => ({
+                title: section.title,
+                fields: section.fields
+                    .filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== '')
+                    .map(([label, value]) => [String(label), String(value).trim() || '—']),
+            }))
+            .filter(section => section.fields.length)
+    };
+}
+
+function getDisplayFieldLabel(label) {
+    const labels = {
+        'Src Equip': 'Source Equipment',
+        'Sink Equip': 'Sink Equipment',
+        'Src Station': 'Source Station',
+        'Sink Station': 'Sink Station',
+        'Src Freq (MHz)': 'Source Frequency (MHz)',
+        'Sink Freq (MHz)': 'Sink Frequency (MHz)',
+        'Tx Power': 'Source Tx Power',
+        'Rx Power': 'Source Rx Power',
+    };
+    return labels[label] || label;
+}
+
+function getVisibleElementText(element) {
+    if (element.tagName === 'DETAILS' && !element.open) {
+        return element.querySelector('summary')?.innerText.trim() || '';
+    }
+    return element.innerText.trim();
+}
+
+function getFrequencyPlanSummary(planElement) {
+    if (planElement.querySelector('.ota-empty')) return [];
+
+    const fields = [];
+    const usedText = planElement.querySelector('.ota-current strong')?.innerText.trim() || '';
+    const usedMatch = usedText.match(/Source\s+(.+?)\s*[·/]\s*Sink\s+(.+)$/i);
+    if (usedMatch) {
+        fields.push(['Used frequency', `Source ${usedMatch[1]} MHz · Sink ${usedMatch[2]} MHz`]);
+    }
+
+    const summaryText = planElement.querySelector('summary span')?.innerText.trim() || '';
+    const cs = summaryText.match(/\bcurrent\s+(.+)$/i)?.[1]?.trim();
+    if (cs) fields.push(['Current CS', cs]);
+
+    const upgradesBySpacing = new Map();
+    [...planElement.querySelectorAll('.ota-capsule.upgrade, .ota-capsule.associated-upgrade')]
+        .forEach(channel => {
+            const channelSpacing = channel.closest('.ota-layer')?.querySelector('.ota-layer-label strong')?.innerText.trim();
+            const frequencyPair = channel.innerText.trim();
+            if (!channelSpacing || !frequencyPair) return;
+            const frequencies = upgradesBySpacing.get(channelSpacing) || [];
+            frequencies.push(frequencyPair);
+            upgradesBySpacing.set(channelSpacing, frequencies);
+        });
+    const upgrades = [...upgradesBySpacing]
+        .map(([channelSpacing, frequencies]) => `${channelSpacing}: ${frequencies.join(', ')} MHz`);
+    if (upgrades.length) fields.push(['Possible upgrade', upgrades.join('; ')]);
+    return fields;
+}
+
+function getLinkDisplayReport(container, title) {
+    const sections = [];
+    if (container.classList.contains('link-card')) {
+        const heading = container.querySelector('.link-name');
+        const headingClone = heading?.cloneNode(true);
+        headingClone?.querySelectorAll('.vendor-badge, .mismatch-icon').forEach(element => element.remove());
+        const linkName = headingClone?.innerText.trim() || title.replace(/^Link:\s*/, '');
+        const headerFields = [];
+        const vendor = heading?.querySelector('.vendor-badge')?.innerText.trim();
+        const band = container.querySelector('.freq-badge')?.innerText.trim();
+        if (vendor) headerFields.push(['Vendor', vendor]);
+        if (band) headerFields.push(['Frequency band', band]);
+        const mismatch = heading?.querySelector('.mismatch-icon')?.innerText.trim();
+        if (mismatch) headerFields.push(['Frequency mismatch', mismatch]);
+        sections.push({ title: 'Link', fields: [['Link name', linkName], ...headerFields] });
+
+        const source = [];
+        const sink = [];
+        const other = [];
+        container.querySelectorAll('.card-body .field').forEach(field => {
+            const label = field.querySelector('.label')?.innerText.trim();
+            const value = field.querySelector('.value')?.innerText.trim();
+            if (!label || !value) return;
+            const entry = [getDisplayFieldLabel(label), value];
+            if (/^(src|source)\b/i.test(label)) source.push(entry);
+            else if (/^(sk|sink)\b/i.test(label)) sink.push(entry);
+            else other.push(entry);
+        });
+        if (other.length) sections.push({ title: 'Link details', fields: other });
+        if (source.length) sections.push({ title: 'Source end', fields: source });
+        if (sink.length) sections.push({ title: 'Sink end', fields: sink });
+
+        const footer = [];
+        const type = container.querySelector('.card-footer .type-badge')?.innerText.trim();
+        const pla = container.querySelector('.card-footer .pla-id')?.innerText.trim();
+        const radio = container.querySelector('.card-footer .radio-mode')?.innerText.trim();
+        if (type) footer.push(['Type', type]);
+        if (pla) footer.push(['PLA ID', pla]);
+        if (radio) footer.push(['Radio mode', radio]);
+        container.querySelectorAll('.congestion-info span').forEach(item => {
+            const text = item.innerText.trim();
+            const icon = item.querySelector('i')?.className || '';
+            const label = icon.includes('fa-arrow-up') ? 'BW utilization'
+                : icon.includes('fa-tachometer-alt') ? 'Throughput'
+                    : icon.includes('fa-exclamation-circle') ? 'Drop' : 'Rang';
+            if (text) footer.push([label, text]);
+        });
+        if (footer.length) sections.push({ title: 'Configuration & traffic', fields: footer });
+        container.querySelectorAll('.ota-mismatch, .ota-plan').forEach(item => {
+            if (item.classList.contains('ota-plan')) {
+                const fields = getFrequencyPlanSummary(item);
+                if (fields.length) sections.push({ title: 'Frequency plan', fields });
+                return;
+            }
+            const text = getVisibleElementText(item);
+            if (text) sections.push({ title: 'Frequency plan', fields: [['Details', text]] });
+        });
+        return makeDisplayReport(`Link: ${linkName}`, sections);
+    }
+
+    const table = container.closest('table');
+    const headers = [...(table?.querySelectorAll('thead th') || [])].map(header => header.innerText.trim());
+    const cells = [...container.children];
+    const grouped = new Map([
+        ['Link', []], ['Location', []], ['Radio', []], ['Capacity & traffic', []],
+    ]);
+    const linkName = cells[1]?.innerText.trim() || title.replace(/^Link:\s*/, '');
+    cells.forEach((cell, index) => {
+        const label = headers[index];
+        const powerReadings = label === 'Tx / Rx Power'
+            ? [...cell.querySelectorAll('.power-reading')].map(reading => reading.innerText.trim()).filter(Boolean)
+            : [];
+        const value = powerReadings.length ? powerReadings.join(' / ') : cell.innerText.trim();
+        if (!label || !value || label.toLowerCase() === 'copy') return;
+        if (label === 'Link Name') return;
+        const group = ['Vendor', 'Band', 'Protection', 'Type'].includes(label) ? 'Link'
+            : ['Wilaya'].includes(label) ? 'Location'
+                : ['Frequency (MHz)', 'Tx / Rx Power', 'Radio Mode'].includes(label) ? 'Radio'
+                    : 'Capacity & traffic';
+        grouped.get(group).push([label, value]);
+    });
+    sections.push({ title: 'Link', fields: [['Link name', linkName], ...grouped.get('Link')] });
+    grouped.forEach((fields, section) => {
+        if (fields.length && section !== 'Link') sections.push({ title: section, fields });
+    });
+    const detailsRow = container.nextElementSibling;
+    if (detailsRow && !detailsRow.classList.contains('hidden')) {
+        detailsRow.querySelectorAll('.table-endpoint').forEach(endpoint => {
+            const heading = endpoint.querySelector('h4')?.innerText.trim();
+            const fields = [...endpoint.querySelectorAll('.table-details-grid .field')].map(field => [
+                field.querySelector('.label')?.innerText.trim().replace(/:\s*$/, ''),
+                field.querySelector('.value')?.innerText.trim(),
+            ]).filter(([label, value]) => label && value);
+            if (heading && fields.length) sections.push({ title: heading, fields });
+        });
+        const extraFields = [...detailsRow.querySelectorAll('.table-details-extra .field')].map(field => [
+            field.querySelector('.label')?.innerText.trim().replace(/:\s*$/, ''),
+            field.querySelector('.value')?.innerText.trim(),
+        ]).filter(([label, value]) => label && value);
+        if (extraFields.length) sections.push({ title: 'Additional displayed details', fields: extraFields });
+        detailsRow.querySelectorAll('.ota-mismatch, .ota-plan').forEach(item => {
+            if (item.classList.contains('ota-plan')) {
+                const fields = getFrequencyPlanSummary(item);
+                if (fields.length) sections.push({ title: 'Frequency plan', fields });
+                return;
+            }
+            const text = getVisibleElementText(item);
+            if (text) sections.push({ title: 'Frequency plan', fields: [['Details', text]] });
+        });
+    }
+    return makeDisplayReport(`Link: ${linkName}`, sections);
+}
+
+function getReadableReportLines(report) {
+    const layout = getFormattedReportLayout(report);
+    const lines = [
+        { kind: 'brand', text: 'MICROWAVE LINK ANALYZER', depth: 0 },
+        { kind: 'title', text: layout.heading, depth: 0 },
+    ];
+    layout.metadata.forEach(([label, value]) => {
+        lines.push({ kind: 'metadata', label, value, depth: 0 });
+    });
+    layout.sections.forEach(section => {
+        lines.push({ kind: 'section', text: section.title, depth: 0 });
+        section.fields.forEach(([label, value]) => lines.push({ kind: 'field', label, value, depth: 1 }));
+    });
+    return lines;
+}
+
+function getFormattedReportLayout(report) {
+    const title = report.title.trim();
+    const linkTitle = title.match(/^Link:\s*(.+)$/i);
+    const pathTitle = title.match(/^Path:\s*(.+)$/i);
+    const pathsTitle = title.match(/^Paths from\s+(.+)$/i);
+    const linkSection = report.sections.find(section => section.title.toLowerCase() === 'link');
+    const metadata = [];
+    const excludedHeaderLabels = new Set(['link name', 'vendor', 'frequency band', 'band', 'frequency mismatch']);
+    if (linkSection) {
+        linkSection.fields.forEach(([label, value]) => {
+            const normalizedLabel = label.trim().toLowerCase();
+            if (normalizedLabel === 'vendor' || normalizedLabel === 'band' || normalizedLabel === 'frequency band') {
+                if (value) metadata.push([normalizedLabel === 'vendor' ? 'Vendor' : 'Band', value]);
+            } else if (normalizedLabel === 'frequency mismatch' && value) {
+                metadata.push(['Frequency mismatch', '']);
+            }
+        });
+    }
+
+    const sections = [];
+    report.sections.forEach(section => {
+        const sectionTitle = section.title.toLowerCase() === 'link' ? 'Link details' : section.title;
+        const existingSection = sections.find(item => item.title.toLowerCase() === sectionTitle.toLowerCase());
+        const targetSection = existingSection || {
+            title: sectionTitle,
+            originalTitle: section.title.toLowerCase() === 'link' ? 'Link details' : section.title,
+            fields: [],
+        };
+        if (!existingSection) sections.push(targetSection);
+        targetSection.fields.push(...section.fields.filter(([label, value]) => {
+            if (!label || value === null || value === undefined || !String(value).trim()) return false;
+            return section.title.toLowerCase() !== 'link' || !excludedHeaderLabels.has(label.trim().toLowerCase());
+        }));
+    });
+    const hasSourceFrequency = sections.some(section =>
+        /^source(?: end)?$/i.test(section.originalTitle) &&
+        section.fields.some(([label]) => /frequency/i.test(label))
+    );
+    const hasSinkFrequency = sections.some(section =>
+        /^sink(?: end)?$/i.test(section.originalTitle) &&
+        section.fields.some(([label]) => /frequency/i.test(label))
+    );
+    const seenFields = new Set();
+    const formattedSections = sections.map(section => {
+        const fields = section.fields.filter(([label, value]) => {
+            if (/^frequency plan$/i.test(section.originalTitle) &&
+                /^used frequency$/i.test(label) && hasSourceFrequency && hasSinkFrequency) return false;
+            const key = `${section.originalTitle.toLowerCase()}\u0000${label.trim().toLowerCase()}\u0000${String(value).trim().toLowerCase()}`;
+            if (seenFields.has(key)) return false;
+            seenFields.add(key);
+            return true;
+        });
+        return { title: section.title, fields };
+    }).filter(section => section.fields.length);
+
+    const heading = linkTitle ? linkTitle[1]
+        : pathTitle ? `Network path — ${pathTitle[1]}`
+            : pathsTitle ? `Network paths from ${pathsTitle[1]}`
+                : title;
+    return { heading, metadata, sections: formattedSections };
+}
+
+function getCompleteDataText(report) {
+    const layout = getFormattedReportLayout(report);
+    const lines = ['MICROWAVE LINK ANALYZER', layout.heading];
+    const metadata = layout.metadata.map(([label, value]) => value ? `${label.toUpperCase()} : ${value}` : label.toUpperCase());
+    if (metadata.length) lines.push(metadata.join('   '));
+    layout.sections.forEach(section => {
+        lines.push('', section.title.toUpperCase());
+        for (let index = 0; index < section.fields.length; index += 2) {
+            const row = section.fields.slice(index, index + 2)
+                .map(([label, value]) => `${label} : ${String(value).trim().replace(/\s*\n\s*/g, ' ')}`);
+            lines.push(row.join('  |  '));
+        }
+    });
+    return lines.join('\n');
+}
+
+function getReportMetricColor(label, value) {
+    const normalizedLabel = String(label || '').toLowerCase();
+    const normalizedValue = String(value || '').toLowerCase();
+    const frequency = Object.values(freqColorMap).find(item =>
+        normalizedValue.includes(item.label.toLowerCase())
+    );
+    if (frequency && /frequency|band/i.test(normalizedLabel)) {
+        return frequency.cls === 'yellow' ? '#a87300' : frequency.bg;
+    }
+
+    if (/\brsl\b/i.test(normalizedLabel)) {
+        const readings = String(value).match(/-?\d+(?:\.\d+)?/g)?.map(Number) || [];
+        if (readings.length) {
+            const rslColors = {
+                'rsl-excellent': '#2e7d32',
+                'rsl-good': '#78a91f',
+                'rsl-fair': '#c39b00',
+                'rsl-weak': '#e67e22',
+                'rsl-poor': '#c62828',
+            };
+            return rslColors[getGneRslClass(...readings)] || null;
+        }
+    }
+
+    if (/\bbw\b|bandwidth|utilization/i.test(normalizedLabel) || /% avg bw/i.test(normalizedValue)) {
+        const utilization = normalizedValue.match(/-?\d+(?:\.\d+)?/)?.[0];
+        const utilizationClass = utilization === undefined ? 'util-na' : getGneUtilizationClass(utilization);
+        const utilizationColors = {
+            'util-low': '#2e7d32',
+            'util-mid': '#ff9800',
+            'util-high': '#f44336',
+            'util-critical': '#b71c1c',
+            'util-na': '#757575',
+        };
+        return utilizationColors[utilizationClass] || null;
+    }
+    return null;
+}
+
+function getFormattedDataHtml(report) {
+    const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[character]);
+    const rootStyle = getComputedStyle(document.documentElement);
+    const gneExplorer = document.querySelector('.gne-explorer');
+    const gneTheme = getComputedStyle(gneExplorer || document.documentElement);
+    const palette = {
+        accent: rootStyle.getPropertyValue('--accent').trim() || '#d64545',
+        background: rootStyle.getPropertyValue('--surface').trim() || '#ffffff',
+        surface: rootStyle.getPropertyValue('--surface2').trim() || '#f3f6f8',
+        text: rootStyle.getPropertyValue('--text').trim() || '#102a43',
+        muted: rootStyle.getPropertyValue('--text2').trim() || '#627d98',
+        border: rootStyle.getPropertyValue('--border').trim() || '#d9e2ec',
+        gneGreen: gneTheme.getPropertyValue('--gne-green').trim() || '#187b62',
+    };
+    const layout = getFormattedReportLayout(report);
+    const getBadgeColors = value => {
+        const normalized = String(value || '').toLowerCase();
+        const isDark = getTheme() === 'dark';
+        if (normalized.includes('nokia')) {
+            return isDark
+                ? { background: 'rgba(66, 165, 245, 0.18)', color: '#42a5f5', border: 'rgba(66, 165, 245, 0.35)' }
+                : { background: 'rgba(25, 118, 210, 0.12)', color: '#1976d2', border: 'rgba(25, 118, 210, 0.25)' };
+        }
+        if (normalized.includes('huawei')) {
+            return isDark
+                ? { background: 'rgba(239, 83, 80, 0.18)', color: '#ef5350', border: 'rgba(239, 83, 80, 0.35)' }
+                : { background: 'rgba(211, 47, 47, 0.12)', color: '#d32f2f', border: 'rgba(211, 47, 47, 0.25)' };
+        }
+        const frequency = Object.values(freqColorMap).find(item => item.label.toLowerCase() === normalized);
+        if (frequency) {
+            return {
+                background: frequency.bg,
+                color: frequency.cls === 'yellow' ? '#1a1a1a' : '#ffffff',
+                border: frequency.bg,
+            };
+        }
+        return { background: palette.surface, color: palette.text, border: palette.border };
+    };
+    const renderBadge = (value, label) => {
+        const colors = getBadgeColors(value);
+        return `<span style="display:inline-block;color:${palette.text};font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5"><strong style="color:${palette.muted};font-size:13px;letter-spacing:.1px">${escapeHtml(label.toUpperCase())} :</strong> <span style="padding:2px 6px;border-radius:3px;background:${colors.background};color:${colors.color};font-size:13px;font-weight:700">${escapeHtml(value)}</span></span>`;
+    };
+    const renderValue = (label, value) => {
+        if (/^route highlight$/i.test(label)) {
+            return String(value).split(/\s*·\s*/).map(tag => {
+                const color = /lowest bw/i.test(tag) ? palette.gneGreen : palette.accent;
+                return `<span style="color:${color};font-weight:700">${escapeHtml(tag)}</span>`;
+            }).join(' <span style="color:${palette.muted}">·</span> ');
+        }
+        const color = getReportMetricColor(label, value);
+        const formattedValue = escapeHtml(String(value)).replace(/\n/g, '<br>');
+        return color ? `<span style="color:${color};font-weight:700">${formattedValue}</span>` : formattedValue;
+    };
+    const renderFields = (fields, compact = false) => fields.map(([label, value]) =>
+        `<div style="display:inline-block;vertical-align:top;box-sizing:border-box;width:${compact ? '100%' : '48%'};min-width:${compact ? '0' : '220px'};max-width:100%;margin:0 1% 5px 0;color:${palette.text};font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;overflow-wrap:anywhere"><strong style="color:${palette.muted};font-size:13px">${escapeHtml(label)} :</strong> ${renderValue(label, value)}</div>`
+    ).join('');
+    const renderSection = (section, fields) => {
+        const sectionHeading = `<h3 style="margin:14px 0 5px;padding:0 0 4px;border-bottom:1px solid ${palette.border};color:${palette.accent};font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:700;line-height:1.35;letter-spacing:.25px;text-transform:uppercase">${escapeHtml(section)}</h3>`;
+        return `<section>${sectionHeading}<div style="font-size:0">${renderFields(fields)}</div></section>`;
+    };
+    const sections = [];
+    for (let index = 0; index < layout.sections.length; index += 1) {
+        const section = layout.sections[index];
+        const isSourceSection = /^Source(?: end)?$/i.test(section.title);
+        const nextSection = layout.sections[index + 1];
+        const isSinkSection = /^Sink(?: end)?$/i.test(nextSection?.title || '');
+        if (isSourceSection && isSinkSection) {
+            const endpointMarkup = [section, nextSection].map(endpoint =>
+                `<div style="display:inline-block;vertical-align:top;box-sizing:border-box;width:48%;min-width:250px;max-width:100%;margin:0 1% 5px 0;padding:8px 10px;border-left:2px solid ${palette.accent};background:${palette.surface}"><h4 style="margin:0 0 4px;color:${palette.accent};font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:700;line-height:1.35;text-transform:uppercase">${escapeHtml(endpoint.title)}</h4><div style="font-size:0">${renderFields(endpoint.fields, true)}</div></div>`
+            ).join('');
+            sections.push(`<div style="margin-top:8px;font-size:0">${endpointMarkup}</div>`);
+            index += 1;
+            continue;
+        }
+        sections.push(renderSection(section.title, section.fields));
+    }
+    const metadata = layout.metadata.map(([label, value]) =>
+        value ? renderBadge(value, label) : `<span style="display:inline-block;margin-right:12px;color:${palette.accent};font-family:Arial,Helvetica,sans-serif;font-size:12px;font-weight:700">${escapeHtml(label.toUpperCase())}</span>`
+    ).join('&nbsp;&nbsp;&nbsp;');
+    return `<html><body><div style="max-width:820px;margin:0;padding:14px 16px;background:${palette.background};color:${palette.text};font-family:Arial,Helvetica,sans-serif"><div style="margin:0 0 8px;padding:0 0 8px;border-bottom:2px solid ${palette.accent}"><div style="margin:0 0 3px;color:${palette.muted};font-size:11px;font-weight:700;line-height:1.3;letter-spacing:.9px">MICROWAVE LINK ANALYZER</div><div style="margin:0;color:${palette.text};font-size:22px;font-weight:700;line-height:1.25">${escapeHtml(layout.heading)}</div>${metadata ? `<div style="margin-top:5px">${metadata}</div>` : ''}</div>${sections.join('')}</div></body></html>`;
+}
+
+async function copyFormattedData(report, html = getFormattedDataHtml(report)) {
+    const text = getCompleteDataText(report);
+    if (navigator.clipboard?.write && window.ClipboardItem) {
+        const item = new ClipboardItem({
+            'text/html': new Blob([html], { type: 'text/html' }),
+            'text/plain': new Blob([text], { type: 'text/plain' }),
+        });
+        await navigator.clipboard.write([item]);
+        return;
+    }
+    if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return;
+    }
+    throw new Error('Clipboard access is unavailable in this browser');
+}
+
+function wrapCanvasText(context, text, maxWidth) {
+    const lines = [];
+    String(text).split('\n').forEach(sourceLine => {
+        let line = '';
+        for (const character of sourceLine) {
+            const candidate = line + character;
+            if (line && context.measureText(candidate).width > maxWidth) {
+                lines.push(line);
+                line = character;
+            } else {
+                line = candidate;
+            }
+        }
+        lines.push(line);
+    });
+    return lines;
+}
+
+async function createDataImageBlob(report) {
+    const reportLines = getReadableReportLines(report);
+    const theme = getComputedStyle(document.documentElement);
+    const palette = {
+        page: theme.getPropertyValue('--bg').trim() || '#eef3f7',
+        surface: theme.getPropertyValue('--surface').trim() || '#ffffff',
+        surfaceAlt: theme.getPropertyValue('--surface2').trim() || '#f3f6f8',
+        text: theme.getPropertyValue('--text').trim() || '#102a43',
+        muted: theme.getPropertyValue('--text2').trim() || '#627d98',
+        accent: theme.getPropertyValue('--accent').trim() || '#d64545',
+        border: theme.getPropertyValue('--border').trim() || '#d9e2ec',
+    };
+    const gneExplorer = document.querySelector('.gne-explorer');
+    const gneTheme = getComputedStyle(gneExplorer || document.documentElement);
+    palette.gneGreen = gneTheme.getPropertyValue('--gne-green').trim() || '#187b62';
+    const width = 1000;
+    const padding = 28;
+    const scale = 2;
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Image rendering is unavailable in this browser');
+
+    const layout = reportLines.map(line => {
+        if (line.kind === 'section') return { ...line, height: 40, wrappedLabel: [] };
+        if (line.kind === 'metadata') {
+            context.font = '700 13px Arial, sans-serif';
+            const labelLines = wrapCanvasText(context, `${line.label.toUpperCase()} :`, 210);
+            context.font = '700 14px Arial, sans-serif';
+            const valueLines = wrapCanvasText(context, line.value, width - padding * 2 - 270);
+            return { ...line, height: Math.max(38, Math.max(labelLines.length, valueLines.length) * 19 + 14), labelLines, valueLines };
+        }
+        if (line.kind === 'brand') return { ...line, height: 22 };
+        if (line.kind === 'title') return { ...line, height: 48 };
+        context.font = '600 13px Arial, sans-serif';
+        const labelLines = wrapCanvasText(context, line.label, 210);
+        context.font = '13px Arial, sans-serif';
+        const valueLines = wrapCanvasText(context, line.value, width - padding * 2 - 270);
+        return { ...line, height: Math.max(34, Math.max(labelLines.length, valueLines.length) * 19 + 10), labelLines, valueLines };
+    });
+    const contentHeight = layout.reduce((height, line) => height + line.height, 0);
+    const height = padding * 2 + contentHeight + 20;
+    if (height * scale > 30000) {
+        throw new Error('This is too much data for one clipboard image. Copy it as text instead.');
+    }
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    context.scale(scale, scale);
+
+    context.fillStyle = palette.page;
+    context.fillRect(0, 0, width, height);
+    context.fillStyle = palette.surface;
+    context.beginPath();
+    context.roundRect(8, 8, width - 16, height - 16, 12);
+    context.fill();
+    let y = padding;
+    layout.forEach((line, index) => {
+        if (line.kind === 'section') {
+            y += 6;
+            context.fillStyle = palette.surfaceAlt;
+            context.fillRect(padding, y, width - padding * 2, 27);
+            context.fillStyle = palette.accent;
+            context.fillRect(padding, y, 4, 27);
+            context.font = '700 14px Arial, sans-serif';
+            context.fillStyle = palette.text;
+            context.fillText(line.text, padding + 12 + line.depth * 8, y + 18);
+        } else if (line.kind === 'brand') {
+            context.fillStyle = palette.muted;
+            context.font = '700 11px Arial, sans-serif';
+            context.fillText(line.text, padding, y + 13);
+            context.fillStyle = palette.accent;
+            context.fillRect(padding, y + 19, width - padding * 2, 3);
+        } else if (line.kind === 'title') {
+            context.fillStyle = palette.text;
+            context.font = '700 22px Arial, sans-serif';
+            context.fillText(line.text, padding, y + 31);
+        } else {
+            context.fillStyle = index % 2 ? palette.surfaceAlt : palette.surface;
+            context.fillRect(padding, y, width - padding * 2, line.height);
+            const indent = line.kind === 'metadata' ? 0 : Math.min(line.depth * 16, 64);
+            context.font = '600 13px Arial, sans-serif';
+            context.fillStyle = palette.muted;
+            line.labelLines.forEach((label, lineIndex) => {
+                context.fillText(label, padding + 12 + indent, y + 20 + lineIndex * 18);
+            });
+            context.font = line.kind === 'metadata' ? '700 14px Arial, sans-serif' : '13px Arial, sans-serif';
+            context.fillStyle = palette.text;
+            if (line.label === 'Route highlight') {
+                let x = padding + 240 + indent;
+                String(line.value).split(/\s*·\s*/).forEach((tag, tagIndex) => {
+                    if (tagIndex) {
+                        context.fillStyle = palette.muted;
+                        context.fillText(' · ', x, y + 20);
+                        x += context.measureText(' · ').width;
+                    }
+                    context.fillStyle = /lowest bw/i.test(tag) ? palette.gneGreen : palette.accent;
+                    context.fillText(tag, x, y + 20);
+                    x += context.measureText(tag).width;
+                });
+            } else {
+                const metricColor = getReportMetricColor(line.label, line.value);
+                if (metricColor) context.fillStyle = metricColor;
+                line.valueLines.forEach((value, lineIndex) => {
+                    context.fillText(value, padding + 240 + indent, y + 20 + lineIndex * 19);
+                });
+            }
+            context.fillStyle = palette.border;
+            context.fillRect(padding, y + line.height - 1, width - padding * 2, 1);
+        }
+        y += line.height;
+    });
+
+    return new Promise((resolve, reject) => {
+        canvas.toBlob(blob => {
+            if (blob) resolve(blob);
+            else reject(new Error('Could not render the data image'));
+        }, 'image/png');
+    });
+}
+
+async function copyDataAsImage(report) {
+    if (!navigator.clipboard?.write || !window.ClipboardItem) {
+        throw new Error('Image clipboard is not supported in this browser');
+    }
+    const imageBlob = await createDataImageBlob(report);
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': imageBlob })]);
+}
+
+function createLinkVisualClone(container) {
+    const isCard = container.classList.contains('link-card');
+    const sourceTable = isCard ? null : container.closest('table');
+    const sourceDetailsRow = !isCard ? container.nextElementSibling : null;
+    const includeDetails = sourceDetailsRow && !sourceDetailsRow.classList.contains('hidden');
+    const sourceWidth = isCard
+        ? container.getBoundingClientRect().width
+        : sourceTable.getBoundingClientRect().width;
+    const width = isCard
+        ? sourceWidth || Math.max(280, Math.min(window.innerWidth - 32, 420))
+        : Math.min(Math.max(sourceWidth, 960), 1200);
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('aria-hidden', 'true');
+    Object.assign(wrapper.style, {
+        position: 'fixed',
+        left: '-10000px',
+        top: '0',
+        width: `${width}px`,
+        zIndex: '-1',
+        pointerEvents: 'none',
+    });
+
+    let target;
+    if (isCard) {
+        target = container.cloneNode(true);
+        target.querySelectorAll('.card-share-actions').forEach(element => element.remove());
+        Object.assign(target.style, {
+            animation: 'none',
+            transition: 'none',
+            opacity: '1',
+            transform: 'none',
+        });
+        wrapper.appendChild(target);
+    } else {
+        target = sourceTable.cloneNode(false);
+        const head = sourceTable.querySelector('thead')?.cloneNode(true);
+        head?.querySelectorAll('th:last-child').forEach(element => element.remove());
+        const body = document.createElement('tbody');
+        const row = container.cloneNode(true);
+        row.querySelectorAll('.td-expand button, .td-copy').forEach(element => element.remove());
+        body.appendChild(row);
+        if (includeDetails) {
+            const detailsRow = sourceDetailsRow.cloneNode(true);
+            const detailsCell = detailsRow.firstElementChild;
+            if (detailsCell) detailsCell.colSpan = head?.querySelectorAll('th').length || detailsCell.colSpan;
+            body.appendChild(detailsRow);
+        }
+        if (head) target.appendChild(head);
+        target.appendChild(body);
+        target.style.width = `${width}px`;
+        wrapper.appendChild(target);
+    }
+
+    document.body.appendChild(wrapper);
+    const sourcePlans = [
+        ...container.querySelectorAll('.ota-plan'),
+        ...(includeDetails ? sourceDetailsRow.querySelectorAll('.ota-plan') : []),
+    ];
+    const clonedPlans = [...target.querySelectorAll('.ota-plan')];
+    clonedPlans.forEach((plan, index) => {
+        const fields = sourcePlans[index] ? getFrequencyPlanSummary(sourcePlans[index]) : [];
+        if (!fields.length) {
+            plan.remove();
+            return;
+        }
+
+        const summary = plan.querySelector('summary');
+        if (!summary) return;
+        const icon = summary.querySelector('i')?.cloneNode(true);
+        summary.replaceChildren(...(icon ? [icon, document.createTextNode(' Frequency plan')] : ['Frequency plan']));
+        plan.open = true;
+        const body = document.createElement('div');
+        body.className = 'ota-plan-body';
+        fields.forEach(([label, value]) => {
+            const field = document.createElement('div');
+            field.className = 'ota-current';
+            field.append(`${label}: `);
+            const strong = document.createElement('strong');
+            strong.textContent = value;
+            field.appendChild(strong);
+            body.appendChild(field);
+        });
+        plan.querySelector('.ota-plan-body')?.replaceWith(body);
+    });
+
+    return { wrapper, target };
+}
+
+async function createLinkImageBlob(target) {
+    if (typeof window.html2canvas !== 'function') {
+        throw new Error('The image renderer is unavailable. Check your internet connection and try again.');
+    }
+    const width = Math.ceil(target.getBoundingClientRect().width);
+    const scale = Math.min(2, 1600 / Math.max(width, 1));
+    const background = getComputedStyle(target).backgroundColor;
+    const canvas = await window.html2canvas(target, {
+        backgroundColor: background === 'rgba(0, 0, 0, 0)' ? getComputedStyle(document.body).backgroundColor : background,
+        scale,
+        useCORS: true,
+        logging: false,
+        width: Math.ceil(target.scrollWidth),
+        height: Math.ceil(target.scrollHeight),
+    });
+    if (canvas.height > 12000) {
+        throw new Error('This link is too tall for one email-friendly image. Copy it as formatted text instead.');
+    }
+    return new Promise((resolve, reject) => {
+        canvas.toBlob(blob => {
+            if (blob) resolve(blob);
+            else reject(new Error('Could not render the link image'));
+        }, 'image/png');
+    });
+}
+
+async function copyLinkAsImage(container) {
+    if (!navigator.clipboard?.write || !window.ClipboardItem) {
+        throw new Error('Image clipboard is not supported in this browser');
+    }
+    const { wrapper, target } = createLinkVisualClone(container);
+    try {
+        const imageBlob = await createLinkImageBlob(target);
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': imageBlob })]);
+    } finally {
+        wrapper.remove();
+    }
+}
+
+function createCopyActionsMarkup(label) {
+    return `<div class="card-share-actions" role="group" aria-label="Copy ${escapeGneText(label)}">
+        <button type="button" class="card-share-btn" data-copy-data="text" title="Copy ${escapeGneText(label)} as formatted text" aria-label="Copy ${escapeGneText(label)} as formatted text"><i class="fas fa-copy" aria-hidden="true"></i><span>Formatted</span></button>
+        <button type="button" class="card-share-btn" data-copy-data="image" title="Copy ${escapeGneText(label)} as an image" aria-label="Copy ${escapeGneText(label)} as an image"><i class="fas fa-image" aria-hidden="true"></i><span>Image</span></button>
+    </div>`;
+}
+
+function attachCopyActions(container, getReport, successLabel) {
+    container.querySelector('[data-copy-data="text"]').addEventListener('click', async event => {
+        event.stopPropagation();
+        try {
+            const report = getReport();
+            await copyFormattedData(report);
+            showToast(`${successLabel} copied as text`, 'success');
+        } catch (error) {
+            showToast(`Could not copy ${successLabel.toLowerCase()} text: ${error.message}`, 'error');
+        }
+    });
+    container.querySelector('[data-copy-data="image"]').addEventListener('click', async event => {
+        event.stopPropagation();
+        try {
+            if (container.classList.contains('link-card') || container.classList.contains('link-table-row')) {
+                await copyLinkAsImage(container);
+            } else {
+                await copyDataAsImage(getReport());
+            }
+            showToast(`${successLabel} image copied`, 'success');
+        } catch (error) {
+            showToast(`Could not copy ${successLabel.toLowerCase()} image: ${error.message}`, 'error');
+        }
+    });
+}
+
+function hasSoftwareUpgradePath(link) {
+    const plan = link && link.otaPlan;
+    if (!plan) return false;
+    if ((plan.upgrades || []).some(group => (group.channels || []).length > 0)) return true;
+    return (plan.layers || []).some(layer => (layer.channels || []).some(channel => channel.isUpgrade || channel.isAssociatedUpgrade));
+}
+
+function createBackhaulUpgradeActionsMarkup(link, compact = false) {
+    const softwareButton = hasSoftwareUpgradePath(link)
+        ? `<button type="button" class="backhaul-link-upgrade-btn backhaul-link-upgrade-sw" data-backhaul-upgrade="software" title="Open the software upgrade planner for this link">${compact ? '<i class="fas fa-sliders"></i>' : 'SW upgrade <span class="backhaul-link-upgrade-mark" aria-hidden="true">&#9670;</span>'}</button>`
+        : '';
+    const hwLabel = compact ? '<i class="fas fa-screwdriver-wrench"></i>' : 'HW upgrade <span class="backhaul-link-upgrade-mark" aria-hidden="true">&#9670;</span>';
+    return `<span class="backhaul-link-upgrade-actions" role="group" aria-label="Upgrade actions">${softwareButton}<button type="button" class="backhaul-link-upgrade-btn backhaul-link-upgrade-hw" data-backhaul-upgrade="hardware" title="Open the hardware upgrade planner for this link">${hwLabel}</button></span>`;
+}
+
+function attachBackhaulUpgradeActions(container, link) {
+    container.querySelectorAll('[data-backhaul-upgrade]').forEach(button => {
+        button.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (typeof window.openBackhaulUpgradeForLink !== 'function') {
+                showToast('The upgrade planner is not available.', 'error');
+                return;
+            }
+            window.openBackhaulUpgradeForLink(link, button.dataset.backhaulUpgrade);
+        });
+    });
+}
+
 function renderCards(items) {
     const grid = cardGrid;
     grid.innerHTML = '';
@@ -1569,6 +2372,8 @@ function renderCards(items) {
         const skStation = l.skStation || '—';
         const srcFreqMHz = l.srcFreqMHz || '—';
         const skFreqMHz = l.skFreqMHz || '—';
+        const srcFreqDisplay = renderFrequencyValue(srcFreqMHz, l.srcFreqPredicted);
+        const skFreqDisplay = renderFrequencyValue(skFreqMHz, l.skFreqPredicted);
         const protection = l.protection || '1+0';
         const plaFields = l.vendor === 'Huawei' && l.type === 'PLA' ? `
                 ${detailPair('Source PLA ID', l.srcPLAId, 'Sink PLA ID', l.skPLAId)}
@@ -1608,7 +2413,9 @@ function renderCards(items) {
             }
 
             const bwUtilStr = noTraffic && (l.congestion.bwUtil === 'NA' || l.congestion.bwUtil === 'N/A' || isNaN(util)) ? 'NA' : `${l.congestion.bwUtil}%`;
-            const throughputStr = noTraffic && (l.congestion.bwKbps === 'NA' || l.congestion.bwKbps === 'N/A' || isNaN(parseFloat(l.congestion.bwKbps))) ? 'NA' : (l.congestion.throughputMbps !== undefined ? `${l.congestion.throughputMbps} Mbps` : `${l.congestion.bwKbps} kbps`);
+            const throughputStr = noTraffic && (l.congestion.bwKbps === 'NA' || l.congestion.bwKbps === 'N/A' || isNaN(parseFloat(l.congestion.bwKbps))) ? 'NA'
+                : (hasAvailableValue(l.congestion.throughputMbps) ? `${l.congestion.throughputMbps} Mbps`
+                    : (hasAvailableValue(l.congestion.bwKbps) ? `${l.congestion.bwKbps} kbps` : ''));
             const dropStr = noTraffic && (l.congestion.drop === 'NA' || l.congestion.drop === 'N/A' || isNaN(parseFloat(l.congestion.drop))) ? 'NA' : `${l.congestion.drop}%`;
             const rangStr = noTraffic ? (l.congestion.rang || 'No traffic recorded') : (l.congestion.rang || '—');
 
@@ -1626,8 +2433,9 @@ function renderCards(items) {
         card.className = 'link-card';
         card.innerHTML = `
             <div class="card-header">
-                <span class="link-name">${l.linkName} <small class="vendor-badge ${vendorBadgeClass}">${vendorName}</small> ${mismatchBadge}</span>
+                <span class="link-name">${l.linkName} <small class="vendor-badge ${vendorBadgeClass}">${vendorName}</small> ${mismatchBadge}${createBackhaulUpgradeActionsMarkup(l, true)}</span>
                 ${freqBadge}
+                ${createCopyActionsMarkup(`link ${l.linkName || ''}`)}
             </div>
             <div class="card-body">
                 ${detailField('Wilaya', l.wilaya)}
@@ -1636,7 +2444,7 @@ function renderCards(items) {
                 ${detailPair('Source Board', l.srcBoard, 'Sink Board', l.sinkBoard)}
                 ${detailPair('Src Equip', srcEquip, 'Sink Equip', skEquip)}
                 ${detailPair('Src Station', srcStationDisplay, 'Sink Station', skStationDisplay, true, true)}
-                ${detailPair('Src Freq (MHz)', srcFreqMHz, 'Sink Freq (MHz)', skFreqMHz)}
+                ${detailPair('Src Freq (MHz)', srcFreqDisplay, 'Sink Freq (MHz)', skFreqDisplay, true, true)}
                 ${detailPair('Tx Power', txStr, 'Rx Power', rxStr)}
                 ${plaFields}
                 ${detailField('Level', levelStr, false, 'field-wide')}
@@ -1650,6 +2458,8 @@ function renderCards(items) {
                 ${l.congestion && congestionHtml.trim() ? `<div class="congestion-info">${congestionHtml}</div>` : ''}
             </div>
         `;
+        attachCopyActions(card, () => getLinkDisplayReport(card, `Link: ${l.linkName || 'Microwave link'}`), 'Link data');
+        attachBackhaulUpgradeActions(card, l);
         grid.appendChild(card);
     });
 }
@@ -1665,6 +2475,13 @@ function detailField(label, value, valueIsHtml = false, extraClass = '', valueCl
     return `<div class="field ${extraClass}"><span class="label">${label}</span><span class="value ${valueClass}">${valueIsHtml ? value : value}</span></div>`;
 }
 
+function renderFrequencyValue(value, predicted, tableMode = false) {
+    const safeValue = escapeGneText(value);
+    if (!predicted) return safeValue;
+    const tableClass = tableMode ? ' table-prediction' : '';
+    return `<span class="frequency-predicted${tableClass}" data-predicted="true" title="Predicted frequency; not found in the MLR.">${safeValue}</span>`;
+}
+
 function detailPair(firstLabel, firstValue, secondLabel, secondValue, firstIsHtml = false, secondIsHtml = false) {
     const first = detailField(firstLabel, firstValue, firstIsHtml, 'source-field');
     const second = detailField(secondLabel, secondValue, secondIsHtml, 'sink-field');
@@ -1678,7 +2495,7 @@ function buildTableDetailsHtml(l, radioStr, txStr, rxStr, srcFreqMHz, skFreqMHz)
     const highLow = getHighLowInfo(srcFreqMHz, skFreqMHz);
     const stationLabels = getStationLabels(srcStation, skStation, highLow);
     const plaDetails = [detailField('PLA ID:', l.plaId), detailField('Source PLA ID:', l.srcPLAId), detailField('Sink PLA ID:', l.skPLAId), detailField('Source PLA Type:', l.srcPLAType), detailField('Sink PLA Type:', l.skPLAType)].join('');
-    return `<div class="table-details-inner"><div class="table-details-endpoints"><section class="table-endpoint"><h4>Source</h4><div class="table-details-grid">${detailField('NE:', l.srcNE)}${detailField('Board:', l.srcBoard)}${detailField('Station:', stationLabels.sourceLabel)}${detailField('Frequency (MHz):', srcFreqMHz)}${detailField('Equipment:', l.srcEquip)}${detailField('Tx Power:', txStr)}</div></section><section class="table-endpoint"><h4>Sink</h4><div class="table-details-grid">${detailField('NE:', l.sinkNE)}${detailField('Board:', l.sinkBoard)}${detailField('Station:', stationLabels.sinkLabel)}${detailField('Frequency (MHz):', skFreqMHz)}${detailField('Equipment:', l.skEquip)}${detailField('Rx Power:', rxStr)}</div></section></div><div class="table-details-grid table-details-extra">${detailField('Radio Mode:', radioStr)}${plaDetails}</div>${renderOtaMismatch(l.otaMismatch)}${renderOtaPlan(l.otaPlan)}</div>`;
+    return `<div class="table-details-inner"><div class="table-details-endpoints"><section class="table-endpoint"><h4>Source</h4><div class="table-details-grid">${detailField('NE:', l.srcNE)}${detailField('Board:', l.srcBoard)}${detailField('Station:', stationLabels.sourceLabel)}${detailField('Frequency (MHz):', renderFrequencyValue(srcFreqMHz, l.srcFreqPredicted, true), true)}${detailField('Equipment:', l.srcEquip)}${detailField('Tx Power:', txStr)}</div></section><section class="table-endpoint"><h4>Sink</h4><div class="table-details-grid">${detailField('NE:', l.sinkNE)}${detailField('Board:', l.sinkBoard)}${detailField('Station:', stationLabels.sinkLabel)}${detailField('Frequency (MHz):', renderFrequencyValue(skFreqMHz, l.skFreqPredicted, true), true)}${detailField('Equipment:', l.skEquip)}${detailField('Rx Power:', rxStr)}</div></section></div><div class="table-details-grid table-details-extra">${detailField('Radio Mode:', radioStr)}${plaDetails}</div>${renderOtaMismatch(l.otaMismatch)}${renderOtaPlan(l.otaPlan)}</div>`;
 }
 
 function renderTable(items) {
@@ -1689,11 +2506,28 @@ function renderTable(items) {
     }
     if (tableWrap) tableWrap.classList.remove('hidden');
     cardGrid.classList.add('hidden');
+    if (window.bootstrap && window.bootstrap.Tooltip) {
+        body.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(element => {
+            window.bootstrap.Tooltip.getInstance(element)?.dispose();
+        });
+    }
     body.innerHTML = '';
 
     items.forEach(l => {
         const freqInfo = getFreqDisplay(l.freqKey);
-        const mismatch = l.freqMismatch ? ' <span class="mismatch-icon" title="Freq mismatch!">&#9888;</span>' : '';
+        const interferenceReasons = [
+            l.freqMismatch ? 'Frequency mismatch' : '',
+            l.otaMismatch ? `Channel spacing mismatch (MLR ${l.otaMismatch.mlrCs} MHz, OTA ${l.otaMismatch.otaCs == null ? 'not found' : `${l.otaMismatch.otaCs} MHz`})` : ''
+        ].filter(Boolean);
+        const frequencyNotes = [
+            ...interferenceReasons,
+            l.srcFreqPredicted ? 'Source frequency is predicted; not found in the MLR' : '',
+            l.skFreqPredicted ? 'Sink frequency is predicted; not found in the MLR' : ''
+        ].filter(Boolean);
+        const frequencyClass = interferenceReasons.length ? 'has-interference' : '';
+        const frequencyTitle = frequencyNotes.length
+            ? frequencyNotes.join('; ')
+            : 'No frequency or channel-spacing mismatch flagged';
         const radio = l.srcRadio && l.srcRadio.mod
             ? `${l.srcRadio.e1 || ''}E1, ${l.srcRadio.bw || ''}MHz, ${l.srcRadio.mod}`
             : (l.nokiaModulation ? `${l.srcRadio?.bw || ''}MHz ${l.nokiaModulation}` : '\u2014');
@@ -1711,11 +2545,11 @@ function renderTable(items) {
         const row = document.createElement('tr');
         row.className = 'link-table-row';
         row.innerHTML = `<td class="td-expand"><button type="button" class="table-expand-btn" title="Show link details" aria-expanded="false"><i class="fas fa-chevron-right"></i></button></td>
-            <td class="td-link-name"><strong>${escapeGneText(l.linkName || '')}</strong>${mismatch}</td>
+            <td class="td-link-name"><div class="link-name-cell"><strong>${escapeGneText(l.linkName || '')}</strong></div></td>
             <td><span class="vendor-badge ${l.vendor === 'Nokia' ? 'vendor-nokia' : 'vendor-huawei'}">${escapeGneText(l.vendor || 'Huawei')}</span></td>
             <td>${escapeGneText(l.wilaya || '')}</td>
             <td><span class="freq-badge ${freqInfo.cls}">${escapeGneText(freqInfo.label)}</span></td>
-            <td><small>${escapeGneText(srcFreq)} / ${escapeGneText(sinkFreq)}</small></td>
+            <td class="td-frequency ${frequencyClass}" title="${escapeGneText(frequencyTitle)}" data-bs-toggle="tooltip" data-bs-title="${escapeGneText(frequencyTitle)}" data-bs-placement="top"><small>${renderFrequencyValue(srcFreq, l.srcFreqPredicted, true)} / ${renderFrequencyValue(sinkFreq, l.skFreqPredicted, true)}</small></td>
             <td><span class="prot-badge">${escapeGneText(l.protection || '1+0')}</span></td>
             <td><span class="type-badge ${l.type === 'PLA' ? 'pla' : 'port'}">${escapeGneText(l.type || '')}</span></td>
             <td>${escapeGneText(capacity)}</td>
@@ -1723,10 +2557,14 @@ function renderTable(items) {
             <td class="td-radio">${escapeGneText(radio)}</td>
             <td><span class="${utilClass}">${escapeGneText(util)}</span></td>
             <td>${escapeGneText(drop)}</td>
-            <td>${escapeGneText(rang)}</td>`;
+            <td>${escapeGneText(rang)}</td>
+            <td class="td-backhaul">${createBackhaulUpgradeActionsMarkup(l, true)}</td>
+            <td class="td-copy">${createCopyActionsMarkup(`link ${l.linkName || ''}`)}</td>`;
         const details = document.createElement('tr');
         details.className = 'table-details-row hidden';
-        details.innerHTML = '<td colspan="14"></td>';
+        details.innerHTML = '<td colspan="16"></td>';
+        attachCopyActions(row, () => getLinkDisplayReport(row, `Link: ${l.linkName || 'Microwave link'}`), 'Link data');
+        attachBackhaulUpgradeActions(row, l);
         row.querySelector('.table-expand-btn').addEventListener('click', event => {
             const button = event.currentTarget;
             const expanded = !details.classList.contains('hidden');
@@ -1745,6 +2583,9 @@ function renderTable(items) {
         });
         body.appendChild(row);
         body.appendChild(details);
+        if (window.bootstrap && window.bootstrap.Tooltip) {
+            window.bootstrap.Tooltip.getOrCreateInstance(row.querySelector('.td-frequency'), { container: 'body' });
+        }
     });
 }
 
@@ -1806,6 +2647,18 @@ function escapeGneText(value) {
     })[character]);
 }
 
+function updateGneWorkbookControls() {
+    const workbookLoaded = gneExplorerState.gnes.length > 0;
+    $('gneWorkbookRequirement').classList.toggle('hidden', workbookLoaded);
+    gneSiteSearch.disabled = !workbookLoaded;
+    gneSiteSelect.disabled = !workbookLoaded || gneExplorerState.sites.length === 0;
+    gneSearch.disabled = !workbookLoaded;
+    gneSelect.disabled = !workbookLoaded;
+    gneSiteFacetFields.forEach(([, id]) => { $(id).disabled = !workbookLoaded; });
+    gneFilterFields.forEach(([, id]) => { $(id).disabled = !workbookLoaded; });
+    $('gneResetFilters').disabled = !workbookLoaded;
+}
+
 function extractGneCodes(value) {
     const text = String(value || '').toUpperCase();
     const fullCodes = [...text.matchAll(/(?:^|[^A-Z0-9])([A-Z]\d{2}[STX]\d{3,4}[A-Z]?)(?!\d)/g)].map(match => match[1]);
@@ -1822,13 +2675,28 @@ function getGneLinkInventory() {
 }
 
 function switchAnalyzerView(view) {
-    const showGne = view === 'gne';
-    analysisView.classList.toggle('hidden', showGne);
-    gneExplorer.classList.toggle('hidden', !showGne);
-    analysisTab.classList.toggle('active', !showGne);
-    gneTab.classList.toggle('active', showGne);
-    analysisTab.setAttribute('aria-selected', String(!showGne));
-    gneTab.setAttribute('aria-selected', String(showGne));
+    const tabs = [
+        { id: 'overview', panel: overviewSection, button: overviewTab },
+        { id: 'analysis', panel: analysisView, button: analysisTab },
+        { id: 'gne', panel: gneExplorer, button: gneTab },
+        { id: 'backhaul', panel: $('backhaulWorkspace'), button: backhaulTab },
+        { id: 'uploads', panel: uploadSection, button: uploadsTab }
+    ];
+    const selected = tabs.some(tab => tab.id === view) ? view : 'overview';
+    tabs.forEach(tab => {
+        const active = tab.id === selected;
+        tab.panel.classList.toggle('hidden', !active);
+        tab.button.classList.toggle('active', active);
+        tab.button.setAttribute('aria-selected', String(active));
+        tab.button.tabIndex = active ? 0 : -1;
+    });
+    if (selected === 'overview') {
+        requestAnimationFrame(() => {
+            chartInstance?.resize();
+            congestionChartInstance?.resize();
+            wilayaChartInstance?.resize();
+        });
+    }
 }
 
 function refreshGneSiteOptions() {
@@ -1872,7 +2740,7 @@ function refreshGneSiteOptions() {
             const label = site.code.startsWith('NAME:') ? site.name : site.code;
             return `<option value="${escapeGneText(site.code)}"${site.code === current ? ' selected' : ''}>${escapeGneText(label)} · ${escapeGneText(site.name)}</option>`;
         }).join('');
-    gneSiteSelect.disabled = gneExplorerState.sites.length === 0;
+    gneSiteSelect.disabled = !gneExplorerState.gnes.length || gneExplorerState.sites.length === 0;
     gneSiteFacetFields.forEach(([key, id, placeholder]) => {
         const select = $(id);
         const selected = select.value;
@@ -1882,6 +2750,7 @@ function refreshGneSiteOptions() {
         if (values.includes(selected)) select.value = selected;
     });
     renderGneSiteOptions();
+    updateGneWorkbookControls();
 }
 
 function getFilteredGneSites() {
@@ -1962,13 +2831,6 @@ function clearGneSourceSite() {
 }
 
 function populateGneInventoryFilters() {
-    // Disable site facet filters if GNE file is not uploaded
-    const gneUploaded = gneExplorerState.gnes.length > 0;
-    gneSiteFacetFields.forEach(([, id]) => {
-        const select = $(id);
-        if (select) select.disabled = !gneUploaded;
-    });
-    
     gneFilterFields.forEach(([key, id, placeholder]) => {
         const select = $(id);
         if (!select) return;
@@ -1983,6 +2845,7 @@ function populateGneInventoryFilters() {
             .map(value => `<option value="${escapeGneText(value)}">${escapeGneText(value)}</option>`).join('');
         if (values.includes(selected)) select.value = selected;
     });
+    updateGneWorkbookControls();
 }
 
 function uploadGneWorkbook(file, persist = true) {
@@ -1991,9 +2854,12 @@ function uploadGneWorkbook(file, persist = true) {
     status.textContent = 'Reading GNE inventory...';
     const formData = new FormData();
     formData.append('file', file);
-    fetch('/upload_gne', { method: 'POST', body: formData })
+    return fetch('/upload_gne', { method: 'POST', body: formData })
         .then(response => response.json().then(data => {
             if (!response.ok || data.error) throw new Error(data.error || 'GNE upload failed');
+            if (!Array.isArray(data) || data.length === 0) {
+                throw new Error('The workbook contains no in-service GNE records');
+            }
             return data;
         }))
         .then(gnes => {
@@ -2007,6 +2873,8 @@ function uploadGneWorkbook(file, persist = true) {
             $('gneTabCount').textContent = `${gnes.length.toLocaleString()} GNEs`;
             status.textContent = `${file.name} · ${gnes.length.toLocaleString()} in-service GNEs`;
             populateGneInventoryFilters();
+            refreshGneSiteOptions();
+            renderGneRoutes();
             if (gneExplorerState.siteCode) fetchGneRoutes(gneExplorerState.siteCode);
         })
         .catch(error => {
@@ -2088,6 +2956,7 @@ function renderGneRoutes() {
     const visibleRoutes = selectedCode ? routes.filter(route => route.gne.codeSite === selectedCode) : routes;
     const summary = `${routes.length.toLocaleString()} reachable GNE${routes.length === 1 ? '' : 's'} · ${visibleRoutes.length.toLocaleString()} route${visibleRoutes.length === 1 ? '' : 's'} shown`;
     $('gneRouteSummary').textContent = summary;
+    $('gneRouteExport').classList.toggle('hidden', !visibleRoutes.length);
     $('gneTabCount').textContent = gneExplorerState.gnes.length ? `${routes.length.toLocaleString()} reachable` : 'Not loaded';
     renderGneMap(visibleRoutes);
     renderGneRouteList(visibleRoutes);
@@ -2128,7 +2997,9 @@ function renderGneMap(routes) {
         empty.querySelector('strong').textContent = gneExplorerState.siteCode ? 'No matching routes' : 'No routes to display';
         empty.querySelector('span').textContent = gneExplorerState.siteCode
             ? 'Try another GNE filter or choose a different source site.'
-            : 'Select a source site to discover reachable GNEs.';
+            : gneExplorerState.gnes.length
+                ? 'Select a source site to discover reachable GNEs.'
+                : 'Upload the required GNE workbook before searching routes.';
         return;
     }
     const maxHops = Math.max(...routes.map(route => route.hops), 1);
@@ -2240,6 +3111,63 @@ function renderGneMap(routes) {
     empty.classList.add('hidden');
 }
 
+function getGneRouteReport(route) {
+    const routeNodes = [route.links[0]?.source, ...route.links.map(edge => edge.target)].filter(Boolean);
+    const routeSequence = routeNodes.join(' → ');
+    const circuitCount = route.links.reduce((count, edge) => count + (edge.parallelLinks?.length || 1), 0);
+    const parallelCount = circuitCount - route.hops;
+    const routeSize = parallelCount > 0
+        ? `${route.hops} hops · ${circuitCount} circuits (${parallelCount} parallel)`
+        : `${route.hops} link${route.hops === 1 ? '' : 's'}`;
+    const utilization = route.avgUtilization == null ? 'BW unavailable' : `${route.avgUtilization.toFixed(1)}% avg BW`;
+    const routeTags = [
+        route.isShortest ? 'Shortest' : '',
+        route.isLeastUtilized ? 'Lowest BW' : '',
+    ].filter(Boolean).join(' · ');
+    const sections = [
+        {
+            title: 'Destination',
+            fields: [
+                ['GNE', route.gne.codeSite],
+                ['Site name', route.gne.siteName || 'Unnamed GNE'],
+                ['Wilaya', route.gne.wilaya],
+            ],
+        },
+        {
+            title: 'Route summary',
+            fields: [
+                ['Path', routeSequence],
+                ['Route length', routeSize],
+                ['Average bandwidth', utilization],
+                ['Route highlight', routeTags],
+            ],
+        },
+    ];
+    route.links.forEach((edge, hopIndex) => {
+        const circuits = edge.parallelLinks?.length ? edge.parallelLinks : [edge];
+        circuits.forEach(circuit => {
+            const linkName = String(circuit.linkName || `${circuit.source} - ${circuit.target}`);
+            const frequency = getFreqDisplay(circuit.freqKey).label;
+            const configuration = String(circuit.protection || '').trim();
+            const frequencyConfig = configuration ? `${frequency} · ${configuration}` : frequency;
+            const bandwidth = circuit.bwUtil == null || circuit.bwUtil === '' ? 'NA' : `${circuit.bwUtil}%`;
+            const sourceReading = parseGneRsl(circuit.rslSource);
+            const targetReading = parseGneRsl(circuit.rslTarget);
+            const sourceRsl = sourceReading === null ? 'N/A' : sourceReading.toFixed(1);
+            const targetRsl = targetReading === null ? 'N/A' : targetReading.toFixed(1);
+            sections.push({
+                title: `Hop ${hopIndex + 1}: ${edge.source} → ${edge.target} · ${linkName}`,
+                fields: [
+                    ['Frequency / configuration', frequencyConfig],
+                    ['BW', bandwidth],
+                    ['RSL', `RSL ${sourceRsl} / ${targetRsl} dBm`],
+                ],
+            });
+        });
+    });
+    return makeDisplayReport(`Path: ${gneExplorerState.siteCode} → ${route.gne.codeSite}`, sections);
+}
+
 function renderGneRouteList(routes) {
     if (!routes.length) {
         gneRouteList.innerHTML = '';
@@ -2255,8 +3183,14 @@ function renderGneRouteList(routes) {
         const routeSize = parallelCount > 0
             ? `${route.hops} hops · ${circuitCount} circuits (${parallelCount} parallel)`
             : `${route.hops} link${route.hops === 1 ? '' : 's'}`;
-        return `<button type="button" class="gne-route-item" data-gne-code="${escapeGneText(route.gne.codeSite)}"><span class="route-index">${String(index + 1).padStart(2, '0')}</span><span class="route-main"><strong>${escapeGneText(route.gne.codeSite)} <small>${escapeGneText(route.gne.siteName || 'Unnamed GNE')}</small></strong><span>${routeSize} · ${escapeGneText(route.gne.wilaya)}</span><small class="route-sequence">${routeSequence}</small></span><span class="route-metrics">${labels}<small>${utilization}</small></span></button>`;
+        const routeActions = createCopyActionsMarkup(`path to ${route.gne.codeSite}`);
+        const routeMarkup = `<div class="gne-route-item"><span class="route-index">${String(index + 1).padStart(2, '0')}</span><button type="button" class="route-select" data-gne-code="${escapeGneText(route.gne.codeSite)}"><span class="route-main"><strong>${escapeGneText(route.gne.codeSite)} <small>${escapeGneText(route.gne.siteName || 'Unnamed GNE')}</small></strong><span>${routeSize} · ${escapeGneText(route.gne.wilaya)}</span><small class="route-sequence">${routeSequence}</small></span></button><span class="route-metrics">${labels}<small>${utilization}</small></span>${routeActions}</div>`;
+        return routeMarkup;
     }).join('');
+    [...gneRouteList.querySelectorAll('.gne-route-item')].forEach((item, index) => {
+        const route = routes[index];
+        attachCopyActions(item, () => getGneRouteReport(route), `Path to ${route.gne.codeSite}`);
+    });
 }
 
 function showGneLinkDetail(index) {
@@ -2355,8 +3289,23 @@ fileInputNokiaCongestion.addEventListener('change', function(e) {
 
 exportBtn.addEventListener('click', exportData);
 
+overviewTab.addEventListener('click', () => switchAnalyzerView('overview'));
 analysisTab.addEventListener('click', () => switchAnalyzerView('analysis'));
 gneTab.addEventListener('click', () => switchAnalyzerView('gne'));
+backhaulTab.addEventListener('click', () => switchAnalyzerView('backhaul'));
+uploadsTab.addEventListener('click', () => switchAnalyzerView('uploads'));
+document.querySelector('.workspace-tabs').addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const tabs = [...document.querySelectorAll('.workspace-tab')];
+    const currentIndex = tabs.indexOf(document.activeElement);
+    if (currentIndex < 0) return;
+    event.preventDefault();
+    const nextIndex = event.key === 'Home' ? 0
+        : event.key === 'End' ? tabs.length - 1
+            : (currentIndex + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    tabs[nextIndex].click();
+    tabs[nextIndex].focus();
+});
 gneUploadBtn.addEventListener('click', () => gneFileInput.click());
 gneFileInput.addEventListener('change', function() {
     uploadGneWorkbook(this.files[0]);
@@ -2370,12 +3319,7 @@ gneSiteOptions.addEventListener('click', event => {
 $('gneSiteClear').addEventListener('click', clearGneSourceSite);
 gneSiteFacetFields.forEach(([, id]) => $(id).addEventListener('change', renderGneSiteOptions));
 
-// Initialize GNE site search and filters as disabled until GNE file is uploaded
-gneSiteSearch.disabled = true;
-gneSiteFacetFields.forEach(([, id]) => {
-    const select = $(id);
-    if (select) select.disabled = true;
-});
+updateGneWorkbookControls();
 gneSearch.addEventListener('input', renderGneRoutes);
 gneSelect.addEventListener('change', renderGneRoutes);
 gneFilterFields.forEach(([, id]) => $(id).addEventListener('change', renderGneRoutes));
@@ -2414,6 +3358,40 @@ gneRouteList.addEventListener('click', event => {
     renderGneRoutes();
     $('gneMapWrap').scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
+$('gneRouteExport').addEventListener('click', async event => {
+    const button = event.target.closest('[data-copy-routes]');
+    if (!button) return;
+    event.stopPropagation();
+    const routes = getFilteredGneRoutes();
+    const selectedCode = $('gneSelect').value;
+    const visibleRoutes = selectedCode ? routes.filter(route => route.gne.codeSite === selectedCode) : routes;
+    const title = `Paths from ${gneExplorerState.siteCode}`;
+    const sections = visibleRoutes.flatMap(route => {
+        const pathReport = getGneRouteReport(route);
+        return [
+            {
+                title: `${gneExplorerState.siteCode} → ${route.gne.codeSite}`,
+                fields: [
+                    ['Site name', route.gne.siteName || 'Unnamed GNE'],
+                    ['Wilaya', route.gne.wilaya],
+                ],
+            },
+            ...pathReport.sections.filter(section => section.title !== 'Destination'),
+        ];
+    });
+    const report = makeDisplayReport(title, sections);
+    try {
+        if (button.dataset.copyRoutes === 'text') {
+            await copyFormattedData(report);
+            showToast('All visible paths copied as text', 'success');
+        } else {
+            await copyDataAsImage(report);
+            showToast('All visible paths image copied', 'success');
+        }
+    } catch (error) {
+        showToast(`Could not copy visible paths: ${error.message}`, 'error');
+    }
+});
 $('gneCloseDetail').addEventListener('click', () => gneLinkDetail.classList.add('hidden'));
 
 if (systemStatusEl) {
@@ -2427,7 +3405,6 @@ if (systemStatusEl) {
 }
 updateSystemStatus();
 
-uploadZoneMLR.addEventListener('click', () => fileInputMLR.click());
 uploadZoneMLR.addEventListener('dragover', e => { e.preventDefault(); uploadZoneMLR.style.borderColor = 'var(--accent)'; });
 uploadZoneMLR.addEventListener('dragleave', () => { uploadZoneMLR.style.borderColor = ''; });
 uploadZoneMLR.addEventListener('drop', e => {
@@ -2438,7 +3415,6 @@ uploadZoneMLR.addEventListener('drop', e => {
     else showToast('Please drop a CSV file', 'error');
 });
 
-uploadZoneCongestion.addEventListener('click', () => fileInputCongestion.click());
 uploadZoneCongestion.addEventListener('dragover', e => { e.preventDefault(); uploadZoneCongestion.style.borderColor = 'var(--accent)'; });
 uploadZoneCongestion.addEventListener('dragleave', () => { uploadZoneCongestion.style.borderColor = ''; });
 uploadZoneCongestion.addEventListener('drop', e => {
@@ -2449,7 +3425,6 @@ uploadZoneCongestion.addEventListener('drop', e => {
     else showToast('Please drop an Excel file (.xlsx/.xls)', 'error');
 });
 
-uploadZoneNokiaLinkTable.addEventListener('click', () => fileInputNokiaLinkTable.click());
 uploadZoneNokiaLinkTable.addEventListener('drop', e => {
     e.preventDefault();
     const file = e.dataTransfer.files[0];
@@ -2457,7 +3432,6 @@ uploadZoneNokiaLinkTable.addEventListener('drop', e => {
     else showToast('Please drop a Nokia Link Table Excel file', 'error');
 });
 
-uploadZoneNokiaCongestion.addEventListener('click', () => fileInputNokiaCongestion.click());
 uploadZoneNokiaCongestion.addEventListener('drop', e => {
     e.preventDefault();
     const file = e.dataTransfer.files[0];
@@ -2467,16 +3441,7 @@ uploadZoneNokiaCongestion.addEventListener('drop', e => {
 
 if (toggleUploadsBtn && uploadSection) {
     toggleUploadsBtn.addEventListener('click', () => {
-        const isHidden = uploadSection.classList.contains('hidden');
-        if (isHidden) {
-            uploadSection.classList.remove('hidden');
-            if (toggleUploadsLabel) toggleUploadsLabel.textContent = 'Hide Upload Dropzones';
-            if (toggleUploadsIcon) toggleUploadsIcon.style.transform = 'rotate(180deg)';
-        } else {
-            uploadSection.classList.add('hidden');
-            if (toggleUploadsLabel) toggleUploadsLabel.textContent = 'Re-upload Reports';
-            if (toggleUploadsIcon) toggleUploadsIcon.style.transform = '';
-        }
+        switchAnalyzerView('uploads');
     });
 }
 
@@ -2515,77 +3480,77 @@ if (tableViewBtn) {
     });
 }
 
-// Wilaya multi-select dropdown interactions
-if (wilayaDropdownBtn && wilayaDropdownMenu) {
-    wilayaDropdownBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const isOpen = !wilayaDropdownMenu.classList.contains('hidden');
-        if (isOpen) {
-            wilayaDropdownMenu.classList.add('hidden');
-            wilayaDropdownBtn.classList.remove('open');
-            wilayaDropdownBtn.setAttribute('aria-expanded', 'false');
-        } else {
-            wilayaDropdownMenu.classList.remove('hidden');
-            wilayaDropdownBtn.classList.add('open');
-            wilayaDropdownBtn.setAttribute('aria-expanded', 'true');
-            if (wilayaSearchInput) {
-                wilayaSearchInput.focus();
-            }
-        }
+function setupWilayaDropdown(container, button, menu, searchInput, optionsList) {
+    if (!container || !button || !menu) return;
+    button.addEventListener('click', event => {
+        event.stopPropagation();
+        const isOpen = !menu.classList.contains('hidden');
+        menu.classList.toggle('hidden', isOpen);
+        button.classList.toggle('open', !isOpen);
+        button.setAttribute('aria-expanded', String(!isOpen));
+        if (!isOpen && searchInput) searchInput.focus();
     });
-
-    wilayaDropdownMenu.addEventListener('click', (e) => {
-        e.stopPropagation();
+    menu.addEventListener('click', event => event.stopPropagation());
+    document.addEventListener('click', event => {
+        if (container.contains(event.target)) return;
+        menu.classList.add('hidden');
+        button.classList.remove('open');
+        button.setAttribute('aria-expanded', 'false');
     });
-
-    document.addEventListener('click', (e) => {
-        if (wilayaMultiselect && !wilayaMultiselect.contains(e.target)) {
-            wilayaDropdownMenu.classList.add('hidden');
-            wilayaDropdownBtn.classList.remove('open');
-            wilayaDropdownBtn.setAttribute('aria-expanded', 'false');
-        }
+    document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || menu.classList.contains('hidden')) return;
+        menu.classList.add('hidden');
+        button.classList.remove('open');
+        button.setAttribute('aria-expanded', 'false');
+        button.focus();
     });
-
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && !wilayaDropdownMenu.classList.contains('hidden')) {
-            wilayaDropdownMenu.classList.add('hidden');
-            wilayaDropdownBtn.classList.remove('open');
-            wilayaDropdownBtn.setAttribute('aria-expanded', 'false');
-            wilayaDropdownBtn.focus();
-        }
-    });
-}
-
-if (wilayaSearchInput) {
-    wilayaSearchInput.addEventListener('input', (e) => {
-        filterWilayaOptions(e.target.value);
-    });
-}
-
-if (wilayaSelectAllBtn) {
-    wilayaSelectAllBtn.addEventListener('click', () => {
-        if (!wilayaOptionsList) return;
-        const checkboxes = wilayaOptionsList.querySelectorAll('.multiselect-option:not(.hidden) input[type="checkbox"]');
-        checkboxes.forEach(cb => {
-            cb.checked = true;
-            selectedWilayas.add(cb.value);
+    if (searchInput) {
+        searchInput.addEventListener('input', event => {
+            filterWilayaOptions(event.target.value, optionsList);
         });
-        updateWilayaDropdownLabel();
-        currentPage = 1;
-        applyFiltersAndRender();
-    });
+    }
 }
 
-if (wilayaClearAllBtn) {
-    wilayaClearAllBtn.addEventListener('click', () => {
+setupWilayaDropdown(wilayaMultiselect, wilayaDropdownBtn, wilayaDropdownMenu, wilayaSearchInput, wilayaOptionsList);
+setupWilayaDropdown(wilayaChartMultiselect, wilayaChartDropdownBtn, wilayaChartDropdownMenu, wilayaChartSearchInput, wilayaChartOptionsList);
+
+function selectVisibleWilayas(optionsList) {
+    if (!optionsList) return;
+    optionsList.querySelectorAll('.multiselect-option:not(.hidden) input[type="checkbox"]').forEach(checkbox => {
+        selectedWilayas.add(checkbox.value);
+    });
+    syncWilayaCheckboxes();
+    updateWilayaDropdownLabel();
+    currentPage = 1;
+    applyFiltersAndRender();
+}
+
+function clearWilayaSelection() {
+    selectedWilayas.clear();
+    syncWilayaCheckboxes();
+    updateWilayaDropdownLabel();
+    currentPage = 1;
+    applyFiltersAndRender();
+}
+
+if (wilayaSelectAllBtn) wilayaSelectAllBtn.addEventListener('click', () => selectVisibleWilayas(wilayaOptionsList));
+if (wilayaChartSelectAllBtn) wilayaChartSelectAllBtn.addEventListener('click', () => selectVisibleWilayas(wilayaChartOptionsList));
+if (wilayaClearAllBtn) wilayaClearAllBtn.addEventListener('click', clearWilayaSelection);
+if (wilayaChartClearAllBtn) wilayaChartClearAllBtn.addEventListener('click', clearWilayaSelection);
+if (wilayaChartResetBtn) {
+    wilayaChartResetBtn.addEventListener('click', () => {
+        syncRegionFilters('');
         selectedWilayas.clear();
-        if (wilayaOptionsList) {
-            const checkboxes = wilayaOptionsList.querySelectorAll('input[type="checkbox"]');
-            checkboxes.forEach(cb => {
-                cb.checked = false;
-            });
-        }
+        if (wilayaSearchInput) wilayaSearchInput.value = '';
+        if (wilayaChartSearchInput) wilayaChartSearchInput.value = '';
+        [wilayaDropdownMenu, wilayaChartDropdownMenu].forEach(menu => menu?.classList.add('hidden'));
+        [wilayaDropdownBtn, wilayaChartDropdownBtn].forEach(button => {
+            button?.classList.remove('open');
+            button?.setAttribute('aria-expanded', 'false');
+        });
+        syncWilayaCheckboxes();
         updateWilayaDropdownLabel();
+        populateWilayaFilter();
         currentPage = 1;
         applyFiltersAndRender();
     });

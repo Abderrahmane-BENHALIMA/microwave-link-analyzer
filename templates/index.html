@@ -7,13 +7,25 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v=28) }}">
 </head>
 <body>
+<div class="startup-loading-overlay hidden" id="startupLoadingOverlay" role="status" aria-live="polite" aria-atomic="true" tabindex="-1">
+    <div class="startup-loading-card">
+        <div class="startup-loading-mark" aria-hidden="true"><i class="fas fa-satellite-dish"></i></div>
+        <div class="startup-loading-spinner" aria-hidden="true"></div>
+        <p class="eyebrow">NETWORK INTELLIGENCE</p>
+        <h2>Restoring your workspace</h2>
+        <p id="startupLoadingMessage">Loading files saved in this browser…</p>
+        <progress id="startupLoadingProgress" value="0" max="1" aria-label="Workspace restoration progress"></progress>
+    </div>
+</div>
 <div class="app">
+    <div class="workspace-chrome">
     <header class="header">
         <div class="header-left">
             <div class="logo" aria-hidden="true"><i class="fas fa-satellite-dish"></i></div>
@@ -26,18 +38,6 @@
             <button class="btn btn-outline btn-icon" onclick="toggleTheme()" title="Toggle theme" aria-label="Toggle theme">
                 <i class="fas fa-moon" id="themeIcon"></i>
             </button>
-            <button class="btn btn-primary header-upload-btn" onclick="document.getElementById('fileInputMLR').click()" title="Upload Huawei MLR CSV">
-                <i class="fas fa-file-csv"></i> Huawei MLR
-            </button>
-            <button class="btn btn-primary header-upload-btn" onclick="document.getElementById('fileInputCongestion').click()" title="Upload Huawei Congestion XLSX">
-                <i class="fas fa-file-excel"></i> Huawei Congestion
-            </button>
-            <button class="btn btn-primary header-upload-btn" onclick="document.getElementById('fileInputNokiaLinkTable').click()" title="Upload Nokia Link Table XLSX">
-                <i class="fas fa-file-excel"></i> Nokia Links
-            </button>
-            <button class="btn btn-primary header-upload-btn" onclick="document.getElementById('fileInputNokiaCongestion').click()" title="Upload Nokia Congestion XLSX">
-                <i class="fas fa-file-excel"></i> Nokia Congestion
-            </button>
             <input type="file" id="fileInputMLR" accept=".csv" title="Choose Huawei MLR CSV file" aria-label="Choose Huawei MLR CSV file" />
             <input type="file" id="fileInputCongestion" accept=".xlsx,.xls" title="Choose Huawei congestion Excel file" aria-label="Choose Huawei congestion Excel file" />
             <input type="file" id="fileInputNokiaLinkTable" accept=".xlsx,.xls" title="Choose Nokia Link Table Excel file" aria-label="Choose Nokia Link Table Excel file" />
@@ -48,15 +48,26 @@
         </div>
     </header>
 
-    <section class="intro-strip">
+    <nav class="workspace-tabs" role="tablist" aria-label="Main workspace">
+        <button type="button" class="workspace-tab active" id="overviewTab" role="tab" aria-selected="true" aria-controls="overviewSection"><i class="fas fa-chart-pie"></i><span>Overview</span></button>
+        <button type="button" class="workspace-tab" id="analysisTab" role="tab" aria-selected="false" aria-controls="analysisView" tabindex="-1"><i class="fas fa-link"></i><span>Link inventory</span></button>
+        <button type="button" class="workspace-tab" id="gneTab" role="tab" aria-selected="false" aria-controls="gneExplorer" tabindex="-1"><i class="fas fa-diagram-project"></i><span>GNE routes</span><span class="tab-count" id="gneTabCount">Not loaded</span></button>
+        <button type="button" class="workspace-tab" id="backhaulTab" role="tab" aria-selected="false" aria-controls="backhaulWorkspace" tabindex="-1"><i class="fas fa-compass-drafting"></i><span>Backhaul design</span><span class="tab-count backhaul-status-badge">Alpha</span></button>
+        <button type="button" class="workspace-tab" id="uploadsTab" role="tab" aria-selected="false" aria-controls="uploadSection" tabindex="-1"><i class="fas fa-cloud-arrow-up"></i><span>Data &amp; uploads</span></button>
+    </nav>
+    </div>
+
+    <main class="dashboard-main">
+        <section class="workspace-panel" id="overviewSection" role="tabpanel" aria-labelledby="overviewTab">
+            <section class="intro-strip">
         <div>
             <p class="eyebrow">MICROWAVE PERFORMANCE DESK</p>
             <h2>See the health of every link at a glance.</h2>
             <p class="intro-copy">Import your MLR and congestion reports to compare radio paths, identify pressure points, and prepare a clean Excel export.</p>
         </div>
         <div class="intro-strip-actions">
-            <button type="button" class="btn btn-outline toggle-upload-btn hidden" id="toggleUploadsBtn" title="Show or hide upload dropzones">
-                <i class="fas fa-cloud-arrow-up"></i> <span id="toggleUploadsLabel">Re-upload Reports</span> <i class="fas fa-chevron-down toggle-icon" id="toggleUploadsIcon"></i>
+            <button type="button" class="btn btn-outline toggle-upload-btn hidden" id="toggleUploadsBtn" title="Manage uploaded reports">
+                <i class="fas fa-cloud-arrow-up"></i> <span id="toggleUploadsLabel">Manage reports</span>
             </button>
             <div class="system-status" id="systemStatus" role="status" aria-live="polite" tabindex="0"
                  title="No reports loaded yet — select reports to start the analysis.">
@@ -64,51 +75,55 @@
             </div>
         </div>
     </section>
+        </section>
 
     <!-- Upload Zones Container -->
-    <div class="upload-section" id="uploadSection">
+    <section class="upload-section workspace-panel hidden" id="uploadSection" role="tabpanel" aria-labelledby="uploadsTab">
+        <div class="workspace-section-heading">
+            <div><p class="eyebrow">DATA SOURCES</p><h2>Manage network reports</h2><p>Load the link inventory and capacity reports you want to compare.</p></div>
+            <i class="fas fa-cloud-arrow-up" aria-hidden="true"></i>
+        </div>
         <div class="upload-row" id="uploadRow">
-            <div class="card upload-zone" id="uploadZoneMLR">
+            <button type="button" class="card upload-zone" id="uploadZoneMLR" onclick="document.getElementById('fileInputMLR').click()" aria-label="Select MLR CSV">
                 <div class="upload-icon"><i class="fas fa-file-csv"></i></div>
                 <div class="upload-copy"><p class="upload-kicker">01 / LINK INVENTORY</p><p><strong id="mlrUploadLabel">Select MLR CSV</strong> or click to browse</p><p class="hint">Skips first 11 lines automatically</p></div>
                 <i class="fas fa-arrow-up-right-from-square upload-arrow" aria-hidden="true"></i>
-            </div>
-            <div class="card upload-zone" id="uploadZoneCongestion">
+            </button>
+            <button type="button" class="card upload-zone" id="uploadZoneCongestion" onclick="document.getElementById('fileInputCongestion').click()" aria-label="Select Huawei congestion file">
                 <div class="upload-icon"><i class="fas fa-file-excel"></i></div>
                 <div class="upload-copy"><p class="upload-kicker">02 / CAPACITY REPORT</p><p><strong id="congestionUploadLabel">Select congestion file</strong> or click to browse</p><p class="hint">Supports .xlsx and .xls files</p></div>
                 <i class="fas fa-arrow-up-right-from-square upload-arrow" aria-hidden="true"></i>
-            </div>
-            <div class="card upload-zone" id="uploadZoneNokiaLinkTable">
+            </button>
+            <button type="button" class="card upload-zone" id="uploadZoneNokiaLinkTable" onclick="document.getElementById('fileInputNokiaLinkTable').click()" aria-label="Select Nokia Link Table">
                 <div class="upload-icon"><i class="fas fa-file-excel"></i></div>
                 <div class="upload-copy"><p class="upload-kicker">03 / NOKIA LINK INVENTORY</p><p><strong id="nokiaLinkTableUploadLabel">Select Nokia Link Table</strong> or click to browse</p><p class="hint">Reads the Link Table sheet</p></div>
                 <i class="fas fa-arrow-up-right-from-square upload-arrow" aria-hidden="true"></i>
-            </div>
-            <div class="card upload-zone" id="uploadZoneNokiaCongestion">
+            </button>
+            <button type="button" class="card upload-zone" id="uploadZoneNokiaCongestion" onclick="document.getElementById('fileInputNokiaCongestion').click()" aria-label="Select Nokia congestion file">
                 <div class="upload-icon"><i class="fas fa-file-excel"></i></div>
                 <div class="upload-copy"><p class="upload-kicker">04 / NOKIA CAPACITY REPORT</p><p><strong id="nokiaCongestionUploadLabel">Select Nokia congestion file</strong> or click to browse</p><p class="hint">Reads the NFM-P Link Table sheet</p></div>
                 <i class="fas fa-arrow-up-right-from-square upload-arrow" aria-hidden="true"></i>
-            </div>
+            </button>
         </div>
         <div class="upload-required" id="uploadRequired"><i class="fas fa-circle-info"></i> Select reports above to start the analysis.</div>
         <div class="local-files-controls">
             <span id="localFilesStatus" role="status" aria-live="polite">Files are saved only in this browser after upload.</span>
             <button type="button" class="btn btn-outline" id="clearSavedFilesBtn">Forget saved files</button>
         </div>
-    </div>
+    </section>
 
-    <nav class="view-tabs" role="tablist" aria-label="Analyzer views">
-        <button type="button" class="view-tab active" id="analysisTab" role="tab" aria-selected="true"><i class="fas fa-chart-line"></i> Link analysis</button>
-        <button type="button" class="view-tab" id="gneTab" role="tab" aria-selected="false"><i class="fas fa-diagram-project"></i> GNE paths <span class="tab-count" id="gneTabCount">Not loaded</span></button>
-    </nav>
-
-    <section class="gne-explorer hidden" id="gneExplorer" aria-labelledby="gneTab">
+    <section class="gne-explorer workspace-panel hidden" id="gneExplorer" role="tabpanel" aria-labelledby="gneTab">
         <div class="gne-heading">
             <div><p class="eyebrow">EXPERIMENTAL / TRANSPORT ROUTING</p><h2>GNE path explorer</h2><p class="gne-description">Trace active GNE routes through the loaded link inventory.</p></div>
             <div class="gne-upload-control">
-                <input type="file" id="gneFileInput" accept=".xlsx,.xls" />
-                <button type="button" class="btn btn-primary" id="gneUploadBtn"><i class="fas fa-file-arrow-up"></i> Upload GNE workbook</button>
-                <span id="gneUploadStatus" class="gne-upload-status">No GNE workbook loaded</span>
+                <input type="file" id="gneFileInput" accept=".xlsx,.xls" required aria-required="true" />
+                <button type="button" class="btn btn-primary" id="gneUploadBtn"><i class="fas fa-file-arrow-up"></i> Upload GNE workbook · Required</button>
+                <span id="gneUploadStatus" class="gne-upload-status" role="status" aria-live="polite">Required before searching routes</span>
             </div>
+        </div>
+        <div class="gne-workbook-requirement" id="gneWorkbookRequirement" role="status">
+            <i class="fas fa-circle-info" aria-hidden="true"></i>
+            <span>Upload a GNE workbook with in-service records before browsing sites or tracing routes.</span>
         </div>
         <div class="gne-controls">
             <div class="gne-selector-grid">
@@ -140,14 +155,147 @@
                 <label class="gne-field"><span>Router</span><select id="gneFilterRouter"><option value="">All router status</option></select></label>
             </div>
         </div>
-        <div class="gne-results-heading"><div><p class="eyebrow">LIVE TOPOLOGY</p><h3 id="gneResultsTitle">Choose a source site</h3></div><span id="gneRouteSummary" class="gne-route-summary">Upload a GNE workbook and link inventory</span></div>
-        <div class="gne-map-wrap" id="gneMapWrap"><div class="gne-empty" id="gneEmpty"><i class="fas fa-route"></i><strong>No routes to display</strong><span>Select a source site to discover reachable GNEs.</span></div><svg id="gneMap" role="img" aria-label="Microwave link topology map"></svg></div>
+        <div class="gne-results-heading"><div><p class="eyebrow">LIVE TOPOLOGY</p><h3 id="gneResultsTitle">Choose a source site</h3></div><div class="gne-route-heading-actions"><span id="gneRouteSummary" class="gne-route-summary">Upload a GNE workbook and link inventory</span><div class="gne-route-export hidden" id="gneRouteExport" role="group" aria-label="Copy all visible paths"><button type="button" class="card-share-btn" data-copy-routes="text" title="Copy all visible paths as formatted text"><i class="fas fa-copy" aria-hidden="true"></i><span>Copy paths as formatted text</span></button><button type="button" class="card-share-btn" data-copy-routes="image" title="Copy all visible paths as an image"><i class="fas fa-image" aria-hidden="true"></i><span>Copy paths as image</span></button></div></div></div>
+        <div class="gne-map-wrap" id="gneMapWrap"><div class="gne-empty" id="gneEmpty"><i class="fas fa-route"></i><strong>No routes to display</strong><span>Upload the required GNE workbook before searching routes.</span></div><svg id="gneMap" role="img" aria-label="Microwave link topology map"></svg></div>
         <div class="gne-legend"><span><i class="legend-node source"></i>Source site</span><span><i class="legend-node relay"></i>Relay site</span><span><i class="legend-node destination"></i>GNE</span><span class="legend-line best">Shortest route</span><span class="legend-line efficient">Lowest utilization</span><span class="frequency-legend"><span>Frequency:</span><b class="frequency-key freq-seven">7</b><b class="frequency-key freq-dark">15</b><b class="frequency-key freq-green">18</b><b class="frequency-key freq-sky">26</b><b class="frequency-key freq-purple">38</b><b class="frequency-key freq-brown">42</b><b class="frequency-key freq-yellow">80</b></span><span class="rsl-legend">RSL: <b class="rsl-excellent">≥ −40 excellent</b> · <b class="rsl-good">−40 to −50 good</b> · <b class="rsl-fair">−50 to −60 fair</b> · <b class="rsl-weak">−60 to −70 weak</b> · <b class="rsl-poor">&lt; −70 weak</b> · <b class="rsl-na">N/A Nokia</b></span></div>
         <div class="gne-route-list" id="gneRouteList"></div>
         <section class="gne-link-detail hidden" id="gneLinkDetail"><div class="gne-detail-heading"><div><p class="eyebrow">SELECTED LINK</p><h3 id="gneDetailTitle">Link details</h3></div><button type="button" class="btn btn-outline btn-icon" id="gneCloseDetail" title="Close link details" aria-label="Close link details"><i class="fas fa-xmark"></i></button></div><div class="card-grid" id="gneDetailCard"></div></section>
     </section>
 
-    <div id="analysisView">
+    <section class="workspace-panel backhaul-workspace hidden" id="backhaulWorkspace" role="tabpanel" aria-labelledby="backhaulTab">
+        <div class="workspace-section-heading">
+            <div><p class="eyebrow">MW / TRANSPORT PLANNING</p><h2 class="backhaul-title">MW Backhaul Design Studio <span class="backhaul-version-badge" title="Alpha testing version">Alpha</span></h2><p>Plan a new microwave link, an equipment swap, or a software-only upgrade.</p></div>
+            <i class="fas fa-compass-drafting" aria-hidden="true"></i>
+        </div>
+        <div class="backhaul-subtabs backhaul-workspace-tabs" role="tablist">
+            <button type="button" class="backhaul-subtab active" data-backhaul-subtab="design" data-backhaul-scenario="new" role="tab"><i class="fas fa-tower-broadcast"></i> New link design</button>
+            <button type="button" class="backhaul-subtab" data-backhaul-subtab="hardware" role="tab"><i class="fas fa-screwdriver-wrench"></i> Hardware upgrade</button>
+            <button type="button" class="backhaul-subtab" data-backhaul-subtab="software" role="tab"><i class="fas fa-sliders"></i> Software upgrade</button>
+        </div>
+        <div class="backhaul-subtab-panel" data-backhaul-subtab-panel="design">
+        <div class="backhaul-grid">
+            <section class="card backhaul-card" id="backhaulLinkDesign">
+                <div class="backhaul-card-heading"><div><p class="eyebrow">NEW LINK / HARDWARE</p><h3>Link design</h3></div><i class="fas fa-tower-broadcast" aria-hidden="true"></i></div>
+                <div class="backhaul-fields">
+                    <label class="backhaul-field backhaul-distance-first"><span>Hop distance <small>start here · km</small></span><input id="backhaulDistance" type="number" min="0.1" step="0.1" placeholder="Enter the measured hop distance" required></label>
+                    <label class="backhaul-field"><span>Traffic class / site count</span><select id="backhaulTrafficClass"><option value="Terminal" selected>Terminal · 1 site · 450 Mbit/s</option><option value="Medium">Medium · 2–3 sites · 1 Gbit/s</option><option value="High">High · 5+ sites · 2–4 Gbit/s</option></select></label>
+                    <label class="backhaul-field backhaul-ac-field"><span>Opposite site <small>optional · frequency/CS check</small></span><input id="backhaulSiteB" placeholder="Choose the far-end site if known" autocomplete="off"><div class="backhaul-ac-list hidden" id="backhaulSiteBList" role="listbox"></div></label>
+                    <datalist id="backhaulSites"></datalist>
+                    <label class="backhaul-field"><span>Vendor <small>used to tailor equipment suggestions</small></span><select id="backhaulVendor"><option value="Huawei">Huawei</option><option value="Nokia">Nokia</option></select></label>
+                    <div class="backhaul-site-frequencies backhaul-site-priority" id="backhaulOppositeFrequencies" aria-live="polite">Enter the opposite site to inspect loaded frequencies and channel spacing before choosing a channel.</div>
+                    <div class="backhaul-distance-recommendations backhaul-recommendations-pending" id="backhaulRecommendations" aria-live="polite">
+                        <strong><i class="fas fa-ruler-horizontal"></i> Distance-first recommendation</strong>
+                        <span>Set distance and traffic first. Add the opposite site to check its loaded frequencies and channel spacing against the OTA candidates.</span>
+                    </div>
+                    <label class="backhaul-field"><span>Design scenario</span><select id="backhaulScenario"><option value="new">New site/link — new antennas and equipment</option><option value="swap">Hardware upgrade — keep the same antennas</option><option value="link-upgrade">Hardware upgrade — new link / antenna work</option></select></label>
+                    <label class="backhaul-field"><span>Existing link <small>for hardware upgrades</small></span><select id="backhaulExistingLink"><option value="">Select a loaded link</option></select></label>
+                    <label class="backhaul-field backhaul-ac-field"><span>Site A</span><input id="backhaulSiteA" placeholder="Enter or select a site" autocomplete="off"><div class="backhaul-ac-list hidden" id="backhaulSiteAList" role="listbox"></div></label>
+                    <label class="backhaul-field"><span>Path role</span><select id="backhaulSiteRole"><option value="terminal">Terminal / end site</option><option value="aggregation">Aggregation / non-terminal</option></select></label>
+                    <label class="backhaul-field"><span>Capacity target (Mbit/s)</span><input id="backhaulCapacity" type="number" min="1" step="50" value="450"></label>
+                    <label class="backhaul-field backhaul-check"><input id="backhaulFiveG" type="checkbox"><span>One or both sites serve 5G</span></label>
+                    <label class="backhaul-field"><span>Radio / equipment family</span><select id="backhaulEquipment"></select></label>
+                    <label class="backhaul-field" id="backhaulBoardField"><span>Huawei board</span><select id="backhaulBoard"></select></label>
+                    <label class="backhaul-field hidden" id="backhaulEbandField"><span>E-band ODU</span><select id="backhaulEbandOdu"></select></label>
+                    <label class="backhaul-field"><span>Frequency band</span><select id="backhaulBand"><option value="">Loading OTA plan…</option></select></label>
+                    <label class="backhaul-field"><span>Channel spacing (MHz)</span><select id="backhaulCs"></select></label>
+                    <label class="backhaul-field"><span>Duplex channel</span><select id="backhaulChannel"></select></label>
+                    <label class="backhaul-field"><span>Planning modulation <small>capacity estimate input</small></span><select id="backhaulModulation"><option value="">Select modulation</option></select></label>
+                    <label class="backhaul-field"><span>Radio configuration</span><select id="backhaulRadioConfig"><option value="1+0">1+0 · single carrier</option><option value="1+1">1+1 · protected (no extra capacity)</option><option value="2+0">2+0 · two carriers</option><option value="XPIC">XPIC · dual polarization</option><option value="4+0">4+0 · four carriers</option><option value="CA">CA · carrier aggregation</option></select></label>
+                    <label class="backhaul-field" id="backhaulIfModeField"><span>IF-board operating mode <small>Huawei</small></span><select id="backhaulIfMode"><option value="">Auto / not specified</option><option value="IS8">IS8</option><option value="IS6">IS6</option><option value="IS3">IS3</option><option value="IS2">IS2</option></select></label>
+                    <label class="backhaul-field hidden" id="backhaulNokiaModeField"><span>Nokia operating mode <small>MPT-HQAM only</small></span><select id="backhaulNokiaMode"><option value="">Select operating mode</option></select></label>
+                    <label class="backhaul-field hidden" id="backhaulExistingDishField"><span>Existing antenna diameter (m)</span><select id="backhaulExistingDish"><option value="">Select current dish size</option></select></label>
+                </div>
+                <div class="backhaul-inline-note" id="backhaulEquipmentNote"></div>
+                <div class="backhaul-antenna-recommendation" id="backhaulAntennaRecommendation" aria-live="polite"><i class="fas fa-satellite-dish"></i><span>Select a frequency band and hop distance for the MW reference antenna guidance.</span></div>
+                <div class="backhaul-alerts" id="backhaulDesignAlerts" aria-live="polite"></div>
+            </section>
+
+            <aside class="card backhaul-card backhaul-guidance">
+                <div class="backhaul-card-heading"><div><p class="eyebrow">DESIGN CHECKS</p><h3>Capacity &amp; path notes</h3></div><i class="fas fa-list-check" aria-hidden="true"></i></div>
+                <div id="backhaulDesignSummary" class="backhaul-summary">Set a target capacity and select a band to see planning guidance.</div>
+                <div class="backhaul-capacity-disclaimer"><strong>Capacity is not a radio maximum.</strong> The supplied MW reference uses 450 Mbit/s, 1 Gbit/s, and 2 Gbit/s (or 4 Gbit/s with carrier aggregation) as traffic classes. Real throughput depends on channel width, modulation, XPIC/CA, software licences, availability target, and the link budget.</div>
+                <div class="backhaul-nokia-guide">
+                    <p class="eyebrow">NOKIA EQUIPMENT NOTES</p>
+                    <p><strong>MPT-HC / HLS / HQAM / MC</strong> and <strong>UBT-m / UBT-T</strong> are exposed as the Nokia radio families listed for this workflow. The loaded Nokia Link Table reports ODU type, frequency, channel spacing, modulation and radio capacity, but does not establish a universal family-to-capacity/compatibility matrix. Use the exact inventory configuration and Nokia-approved design data before selecting a swap.</p>
+                </div>
+            </aside>
+        </div>
+
+        <section class="card backhaul-card backhaul-report" id="backhaulReportSection">
+            <div class="backhaul-card-heading"><div><p class="eyebrow">ENGINEERING OUTPUT</p><h3>Design report &amp; Pathloss handover</h3></div><i class="fas fa-clipboard-check" aria-hidden="true"></i></div>
+            <div class="backhaul-report-status" id="backhaulValidationStatus"><span class="backhaul-status backhaul-status-grey">Insufficient information</span><span class="backhaul-status-note">Preliminary decision support only — all RF validation is performed in Pathloss.</span></div>
+            <div id="backhaulDesignReport" class="backhaul-report-body">Complete the link design fields to generate a preliminary engineering recommendation.</div>
+        </section>
+        </div>
+
+        <section class="card backhaul-card backhaul-software backhaul-subtab-panel hidden" id="backhaulHardwareSection" data-backhaul-subtab-panel="hardware">
+            <div class="backhaul-card-heading"><div><p class="eyebrow">HARDWARE UPGRADE</p><h3>Edit equipment for an existing link</h3><p>Select an inventoried link, review its reported configuration, then adjust the proposed radio, board/ODU, modulation, carrier configuration and antenna sizes.</p></div><i class="fas fa-screwdriver-wrench" aria-hidden="true"></i></div>
+            <div class="backhaul-fields backhaul-software-fields">
+                <label class="backhaul-field backhaul-upgrade-link"><span>Link to upgrade</span><select id="backhaulHwLink"><option value="">Load a link inventory first</option></select></label>
+            </div>
+            <div class="backhaul-config-compare">
+                <section class="backhaul-config-card backhaul-current-config"><div class="backhaul-config-title"><span class="backhaul-config-dot"></span><div><p class="eyebrow">CURRENT CONFIGURATION</p><h4 id="backhaulHwCurrentTitle">Select a link to inspect its reported hardware</h4></div></div><div id="backhaulHwCurrent" class="backhaul-config-details">Reported radio, board/ODU, band, duplex, CS, modulation, protection and capacity will appear here.</div></section>
+                <section class="backhaul-config-card backhaul-target-config"><div class="backhaul-config-title"><span class="backhaul-config-dot"></span><div><p class="eyebrow">PROPOSED HARDWARE</p><h4 id="backhaulHwTargetTitle">Adjust the fields below</h4></div></div><div id="backhaulHwTarget" class="backhaul-config-details">Your proposed hardware changes will appear here.</div></section>
+            </div>
+            <div class="backhaul-fields">
+                <label class="backhaul-field"><span>Vendor</span><select id="backhaulHwVendor"><option value="Huawei">Huawei</option><option value="Nokia">Nokia</option></select></label>
+                <label class="backhaul-field"><span>Radio / ODU</span><select id="backhaulHwEquipment"></select></label>
+                <label class="backhaul-field" id="backhaulHwBoardField"><span>Huawei board</span><select id="backhaulHwBoard"></select></label>
+                <label class="backhaul-field hidden" id="backhaulHwNokiaModeField"><span>Nokia operating mode <small>MPT-HQAM only</small></span><select id="backhaulHwNokiaMode"><option value="">Select operating mode</option></select></label>
+                <label class="backhaul-field hidden" id="backhaulHwEbandField"><span>E-band ODU</span><select id="backhaulHwEband"></select></label>
+                <label class="backhaul-field"><span>Frequency band</span><select id="backhaulHwBand"></select></label>
+                <label class="backhaul-field"><span>Channel spacing (MHz)</span><select id="backhaulHwCs"></select></label>
+                <label class="backhaul-field"><span>Duplex channel</span><select id="backhaulHwChannel"></select></label>
+                <label class="backhaul-field"><span>Modulation</span><select id="backhaulHwModulation"></select></label>
+                <label class="backhaul-field"><span>Radio configuration</span><select id="backhaulHwRadioConfig"><option value="1+0">1+0 · single carrier</option><option value="1+1">1+1 · protected</option><option value="2+0">2+0 · two carriers</option><option value="XPIC">XPIC · dual polarization</option><option value="4+0">4+0 · four carriers</option><option value="CA">CA · carrier aggregation</option></select></label>
+                <label class="backhaul-field"><span>Antenna A diameter (m)</span><select id="backhaulHwDishA"></select></label>
+                <label class="backhaul-field"><span>Antenna B diameter (m)</span><select id="backhaulHwDishB"></select></label>
+            </div>
+            <div class="backhaul-inline-note" id="backhaulHwNote"></div>
+            <div class="backhaul-alerts" id="backhaulHwAlerts" aria-live="polite"></div>
+            <div class="backhaul-work-order-row"><p>Proposed values are planning inputs only — confirm board/radio pairing, software release and licensed features against vendor data and the link budget in Pathloss.</p><button type="button" class="btn btn-outline" id="backhaulHwGenerate"><i class="fas fa-file-circle-check"></i> Generate hardware upgrade plan</button></div>
+            <div id="backhaulHwReport" class="backhaul-report-body"></div>
+        </section>
+        <section class="card backhaul-card backhaul-software backhaul-subtab-panel hidden" id="backhaulSoftwareSection" data-backhaul-subtab-panel="software">
+            <div class="backhaul-card-heading"><div><p class="eyebrow">SOFTWARE UPGRADE</p><h3>Plan a link software upgrade</h3><p>Select an inventoried link and choose only the OTA channels available in its parsed upgrade plan.</p></div><i class="fas fa-sliders" aria-hidden="true"></i></div>
+            <div class="backhaul-filter-panel">
+                <div class="backhaul-filter-heading"><div><p class="eyebrow">LINK INVENTORY FILTERS</p><strong>Find a link by Wilaya and configuration</strong></div><button type="button" class="btn btn-outline" id="backhaulUpgradeReset"><i class="fas fa-rotate-left"></i> Reset filters</button></div>
+                <div class="backhaul-filter-grid">
+                    <label class="backhaul-field"><span>Search link / site</span><input id="backhaulUpgradeSearch" type="search" placeholder="Link name or site code"></label>
+                    <label class="backhaul-field"><span>Region</span><select id="backhaulUpgradeRegion"><option value="">All regions</option></select></label>
+                    <label class="backhaul-field"><span>Wilaya</span><select id="backhaulUpgradeWilaya"><option value="">All Wilayas</option></select></label>
+                    <label class="backhaul-field"><span>Vendor</span><select id="backhaulUpgradeVendor"><option value="">All vendors</option></select></label>
+                    <label class="backhaul-field"><span>Frequency</span><select id="backhaulUpgradeFrequency"><option value="">All frequencies</option></select></label>
+                    <label class="backhaul-field"><span>Link type</span><select id="backhaulUpgradeType"><option value="">All types</option></select></label>
+                    <label class="backhaul-field"><span>Protection</span><select id="backhaulUpgradeProtection"><option value="">All protection</option></select></label>
+                    <label class="backhaul-field"><span>Congestion</span><select id="backhaulUpgradeCongestion"><option value="">All utilization</option></select></label>
+                    <label class="backhaul-field"><span>Sort links</span><select id="backhaulUpgradeSort"><option value="name">Link name (A–Z)</option><option value="util-desc">Utilization (high–low)</option><option value="util-asc">Utilization (low–high)</option></select></label>
+                    <label class="backhaul-filter-check"><input id="backhaulUpgradeMismatch" type="checkbox"><span>Frequency / CS mismatches only</span></label>
+                </div>
+                <div class="backhaul-filter-result" id="backhaulUpgradeLinkCount" aria-live="polite">Load a link inventory to filter upgrade candidates.</div>
+            </div>
+            <div class="backhaul-fields backhaul-software-fields">
+                <label class="backhaul-field backhaul-upgrade-link"><span>Link to upgrade <span class="backhaul-software-band-chip" id="backhaulSoftwareBandChip"></span></span><select id="backhaulSoftwareLink"><option value="">Load a link inventory first</option></select></label>
+                <label class="backhaul-field"><span>Channel spacing (MHz)</span><select id="backhaulSoftwareCs" disabled><option value="">Select a link</option></select></label>
+                <label class="backhaul-field"><span>Duplex channel</span><select id="backhaulSoftwareChannel" disabled><option value="">Select a channel spacing</option></select></label>
+                <label class="backhaul-field"><span>Modulation</span><select id="backhaulSoftwareMod" disabled><option value="">Select a link</option></select></label>
+            </div>
+            <div class="backhaul-alerts" id="backhaulSoftwareAlerts" aria-live="polite"></div>
+            <div class="backhaul-config-compare">
+                <section class="backhaul-config-card backhaul-current-config"><div class="backhaul-config-title"><span class="backhaul-config-dot"></span><div><p class="eyebrow">CURRENT CONFIGURATION</p><h4 id="backhaulCurrentConfigTitle">Select a link to inspect its current configuration</h4></div></div><div id="backhaulCurrentConfig" class="backhaul-config-details">Current radio, frequency, channel spacing and modulation will be shown from the loaded inventory.</div></section>
+                <section class="backhaul-config-card backhaul-target-config"><div class="backhaul-config-title"><span class="backhaul-config-dot"></span><div><p class="eyebrow">PLANNED CONFIGURATION</p><h4 id="backhaulTargetConfigTitle">Choose an available CS, channel and modulation</h4></div></div><div id="backhaulTargetConfig" class="backhaul-config-details">Your selected upgrade will appear here before any work order is generated.</div></section>
+            </div>
+            <section id="backhaulCompatibility" class="backhaul-compatibility" aria-live="polite"><div class="backhaul-compatibility-heading"><i class="fas fa-shield-halved"></i><strong>Compatibility review</strong></div><p>Select an inventoried link and a candidate configuration to review available evidence and required checks.</p></section>
+            <div class="backhaul-work-order-row"><p>Modulation choices are limited to modes observed in the uploaded inventory; observation is not proof of compatibility with this link.</p><button type="button" class="btn btn-outline" id="backhaulWorkOrderBtn" disabled title="Work-order generation will be enabled in a later phase"><i class="fas fa-file-circle-check"></i> Generate the Work Order</button></div>
+        </section>
+    </section>
+
+    <div class="overview-empty card" id="overviewEmpty">
+        <i class="fas fa-chart-line" aria-hidden="true"></i>
+        <div><strong>Your network overview is ready</strong><span>Upload link and congestion reports to see network health, frequency distribution, and capacity pressure.</span></div>
+        <button type="button" class="btn btn-primary" onclick="document.getElementById('uploadsTab').click()">Add reports</button>
+    </div>
+    <div class="overview-metrics" id="overviewMetrics">
     <!-- Stats -->
     <div class="stats-row hidden" id="statsRow">
         <div class="stat-item"><div class="num" id="statLinks">0</div><div class="label">Total Links</div></div>
@@ -181,7 +329,7 @@
     </div>
 
     <!-- Wilayas Congestion Chart (Expandable) -->
-    <details class="card wilaya-chart-section hidden" id="wilayaChartCard" open>
+    <details class="card wilaya-chart-section hidden" id="wilayaChartCard">
         <summary class="wilaya-chart-summary">
             <div class="summary-content">
                 <p class="eyebrow">WILAYA DISTRIBUTION</p>
@@ -208,11 +356,43 @@
             <span class="summary-icon"><i class="fas fa-chevron-down"></i></span>
         </summary>
         <div class="wilaya-chart-body">
+            <div class="wilaya-chart-filter-bar">
+                <span>Filter distribution by Wilaya:</span>
+                <div class="custom-multiselect" id="wilayaChartMultiselect">
+                    <button type="button" class="multiselect-btn" id="wilayaChartDropdownBtn" aria-haspopup="true" aria-expanded="false" title="Filter by Wilayas">
+                        <span class="multiselect-label" id="wilayaChartDropdownLabel">All Wilayas</span>
+                        <i class="fas fa-chevron-down multiselect-chevron"></i>
+                    </button>
+                    <div class="multiselect-dropdown hidden" id="wilayaChartDropdownMenu">
+                        <div class="multiselect-header">
+                            <div class="multiselect-search-wrap">
+                                <i class="fas fa-search"></i>
+                                <input type="text" id="wilayaChartSearchInput" placeholder="Search Wilaya..." autocomplete="off" />
+                            </div>
+                            <div class="multiselect-actions">
+                                <button type="button" class="multiselect-action-btn" id="wilayaChartSelectAllBtn">Select All</button>
+                                <button type="button" class="multiselect-action-btn" id="wilayaChartClearAllBtn">Clear</button>
+                            </div>
+                        </div>
+                        <div class="multiselect-options" id="wilayaChartOptionsList"></div>
+                    </div>
+                </div>
+                <button type="button" class="btn btn-outline wilaya-chart-reset" id="wilayaChartResetBtn" title="Reset region and Wilaya filters">
+                    <i class="fas fa-rotate-left" aria-hidden="true"></i> Reset filters
+                </button>
+            </div>
             <div class="chart-wrap chart-wrap-wilaya"><canvas id="wilayaChart"></canvas></div>
         </div>
     </details>
+    </div>
 
     <!-- Controls -->
+    <div class="workspace-panel hidden" id="analysisView" role="tabpanel" aria-labelledby="analysisTab">
+    <div class="workspace-empty card" id="linksEmpty">
+        <i class="fas fa-link" aria-hidden="true"></i>
+        <div><strong>No link inventory loaded</strong><span>Add an MLR or Nokia link table to search, filter, and inspect links.</span></div>
+        <button type="button" class="btn btn-primary" onclick="document.getElementById('uploadsTab').click()">Add link data</button>
+    </div>
     <div class="hidden" id="controlsWrap">
         <div class="controls-heading"><div><p class="eyebrow">LINK EXPLORER</p><h2>Inspect network paths</h2></div><span class="controls-hint"><i class="fas fa-sliders"></i> Refine the view</span></div>
         <div class="search-bar">
@@ -303,7 +483,7 @@
         <div class="table-wrap hidden" id="tableWrap">
             <div class="table-responsive">
                 <table class="links-table" id="linksTable">
-                    <thead><tr><th class="th-expand"></th><th>Link Name</th><th>Vendor</th><th>Wilaya</th><th>Band</th><th>Frequency (MHz)</th><th>Protection</th><th>Type</th><th>Capacity</th><th>Tx / Rx Power</th><th>Radio Mode</th><th>BW Util</th><th>Drop</th><th>Rang</th></tr></thead>
+                    <thead><tr><th class="th-expand"></th><th>Link Name</th><th>Vendor</th><th>Wilaya</th><th>Band</th><th>Frequency (MHz)</th><th>Protection</th><th>Type</th><th>Capacity</th><th>Tx / Rx Power</th><th>Radio Mode</th><th>BW Util</th><th>Drop</th><th>Rang</th><th class="th-backhaul">Upgrades</th><th>Copy</th></tr></thead>
                     <tbody id="linksTableBody"></tbody>
                 </table>
             </div>
@@ -314,20 +494,22 @@
         </div>
     </div>
 
-        </div>
-
         <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="false"></div>
-    <div class="toast" id="toast"></div>
-
-    <footer class="footer">
-        <div class="footer-content">
-            <span>© 2026 — Abderrahmane BENHALIMA</span>
-            <span>BH &amp; Core Transport Planning Engineer</span>
-            <span><i class="fas fa-phone"></i> +213 770 90 01 29</span>
-            <span><i class="fas fa-envelope"></i> Abderrahmane.BENHALI@djezzy.dz</span>
-        </div>
-    </footer>
+        <div class="toast" id="toast"></div>
+        </main>
+        <footer class="footer">
+            <div class="footer-content">
+                <span>© <span id="currentYear"></span> — Abderrahmane BENHALIMA</span>
+                <span>BH &amp; Core Transport Planning Engineer</span>
+                <span><i class="fas fa-phone"></i> +213 770 90 01 29</span>
+                <span><i class="fas fa-envelope"></i> Abderrahmane.BENHALI@djezzy.dz</span>
+            </div>
+        </footer>
 </div>
-<script src="{{ url_for('static', filename='js/app.js', v=3) }}"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+<script src="{{ url_for('static', filename='js/app.js', v=43) }}"></script>
+<script src="{{ url_for('static', filename='js/backhaul_data.js', v=1) }}"></script>
+<script src="{{ url_for('static', filename='js/backhaul.js', v=6) }}"></script>
 </body>
 </html>
