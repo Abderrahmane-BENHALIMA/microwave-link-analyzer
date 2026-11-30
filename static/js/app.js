@@ -167,6 +167,7 @@ const fileInputMLR = $('fileInputMLR');
 const fileInputCongestion = $('fileInputCongestion');
 const fileInputNokiaLinkTable = $('fileInputNokiaLinkTable');
 const fileInputNokiaCongestion = $('fileInputNokiaCongestion');
+const fileInputGNE = $('fileInputGNE');
 const uploadSection = $('uploadSection');
 const toggleUploadsBtn = $('toggleUploadsBtn');
 const toggleUploadsLabel = $('toggleUploadsLabel');
@@ -175,6 +176,7 @@ const uploadZoneMLR = $('uploadZoneMLR');
 const uploadZoneCongestion = $('uploadZoneCongestion');
 const uploadZoneNokiaLinkTable = $('uploadZoneNokiaLinkTable');
 const uploadZoneNokiaCongestion = $('uploadZoneNokiaCongestion');
+const uploadZoneGNE = $('uploadZoneGNE');
 const statsRow = $('statsRow');
 const chartCard = $('chartCard');
 const congestionCard = $('congestionCard');
@@ -213,7 +215,14 @@ const congestionClearAllBtn = $('congestionClearAllBtn');
 const congestionOptionsList = $('congestionOptionsList');
 let selectedCongestions = new Set();
 const vendorFilter = $('vendorFilter');
-const freqFilter = $('freqFilter');
+const freqMultiselect = $('freqMultiselect');
+const freqDropdownBtn = $('freqDropdownBtn');
+const freqDropdownLabel = $('freqDropdownLabel');
+const freqDropdownMenu = $('freqDropdownMenu');
+const freqSelectAllBtn = $('freqSelectAllBtn');
+const freqClearAllBtn = $('freqClearAllBtn');
+const freqOptionsList = $('freqOptionsList');
+let selectedFreqs = new Set();
 const typeFilter = $('typeFilter');
 const congestionFilter = $('congestionFilter');
 const sortSelect = $('sortSelect');
@@ -424,6 +433,25 @@ function handleSystemStatusActivate() {
 }
 
 // ============================================================
+//  UPLOAD LOADING OVERLAY
+// ============================================================
+let uploadLoadingCount = 0;
+function showUploadLoading(message) {
+    uploadLoadingCount += 1;
+    const overlay = $('uploadLoadingOverlay');
+    const text = $('uploadLoadingMessage');
+    if (text && message) text.textContent = message;
+    if (overlay) overlay.classList.remove('hidden');
+}
+function hideUploadLoading() {
+    uploadLoadingCount = Math.max(0, uploadLoadingCount - 1);
+    if (uploadLoadingCount === 0) {
+        const overlay = $('uploadLoadingOverlay');
+        if (overlay) overlay.classList.add('hidden');
+    }
+}
+
+// ============================================================
 // ============================================================
 //  UPLOAD
 // ============================================================
@@ -431,6 +459,7 @@ function uploadMLR(file, persist = true) {
     const loadingKey = `mlr-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
     showLoadingToast('Please wait — Loading MLR file...', loadingKey);
     beginUploadStatus('the MLR CSV');
+    if (persist) showUploadLoading('Uploading MLR CSV report…');
     const formData = new FormData();
     formData.append('file', file);
     return fetch('/upload', { method: 'POST', body: formData })
@@ -455,13 +484,14 @@ function uploadMLR(file, persist = true) {
             showToast('MLR upload failed: '+e, 'error');
             failUploadStatus('MLR upload failed');
         })
-        .finally(() => { hideLoadingToast(loadingKey); finishUploadStatus(); });
+        .finally(() => { hideLoadingToast(loadingKey); finishUploadStatus(); if (persist) hideUploadLoading(); });
 }
 
 function uploadCongestion(file, persist = true) {
     const loadingKey = `huawei-congestion-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
     showLoadingToast('Please wait — Loading Huawei congestion file...', loadingKey);
     beginUploadStatus('the Huawei congestion file');
+    if (persist) showUploadLoading('Uploading Huawei congestion report…');
     const formData = new FormData();
     formData.append('file', file);
     return fetch('/upload_congestion', { method: 'POST', body: formData })
@@ -483,13 +513,14 @@ function uploadCongestion(file, persist = true) {
             showToast('Congestion upload failed: '+e, 'error');
             failUploadStatus('Congestion upload failed');
         })
-        .finally(() => { hideLoadingToast(loadingKey); finishUploadStatus(); });
+        .finally(() => { hideLoadingToast(loadingKey); finishUploadStatus(); if (persist) hideUploadLoading(); });
 }
 
 function uploadNokiaLinkTable(file, persist = true) {
     const loadingKey = `nokia-link-table-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
     showLoadingToast('Please wait — Loading Nokia Link Table...', loadingKey);
     beginUploadStatus('the Nokia Link Table');
+    if (persist) showUploadLoading('Uploading Nokia Link Table…');
     const formData = new FormData();
     formData.append('file', file);
     return fetch('/upload_nokia_link_table', { method: 'POST', body: formData })
@@ -513,13 +544,14 @@ function uploadNokiaLinkTable(file, persist = true) {
             showToast('Nokia Link Table upload failed: ' + e, 'error');
             failUploadStatus('Nokia Link Table upload failed');
         })
-        .finally(() => { hideLoadingToast(loadingKey); finishUploadStatus(); });
+        .finally(() => { hideLoadingToast(loadingKey); finishUploadStatus(); if (persist) hideUploadLoading(); });
 }
 
 function uploadNokiaCongestion(file, persist = true) {
     const loadingKey = `nokia-congestion-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
     showLoadingToast('Please wait — Loading Nokia congestion file...', loadingKey);
     beginUploadStatus('the Nokia congestion file');
+    if (persist) showUploadLoading('Uploading Nokia congestion report…');
     const formData = new FormData();
     formData.append('file', file);
     return fetch('/upload_nokia_congestion', { method: 'POST', body: formData })
@@ -541,7 +573,7 @@ function uploadNokiaCongestion(file, persist = true) {
             showToast('Nokia congestion upload failed: ' + e, 'error');
             failUploadStatus('Nokia congestion upload failed');
         })
-        .finally(() => { hideLoadingToast(loadingKey); finishUploadStatus(); });
+        .finally(() => { hideLoadingToast(loadingKey); finishUploadStatus(); if (persist) hideUploadLoading(); });
 }
 
 // ============================================================
@@ -875,6 +907,67 @@ function populateCongestionFilter() {
     updateCongestionDropdownLabel();
 }
 
+function updateFreqDropdownLabel() {
+    if (!freqDropdownLabel) return;
+    const count = selectedFreqs.size;
+    const labelFor = key => (freqColorMap[key] && freqColorMap[key].label) || key;
+    if (count === 0) {
+        freqDropdownLabel.textContent = 'All Frequencies';
+        if (freqDropdownBtn) freqDropdownBtn.title = 'Filter by Frequency';
+    } else if (count === 1) {
+        const name = labelFor([...selectedFreqs][0]);
+        freqDropdownLabel.textContent = name;
+        if (freqDropdownBtn) freqDropdownBtn.title = `Frequency: ${name}`;
+    } else if (count === 2) {
+        const names = [...selectedFreqs].map(labelFor).join(', ');
+        freqDropdownLabel.textContent = names;
+        if (freqDropdownBtn) freqDropdownBtn.title = `Frequency: ${names}`;
+    } else {
+        freqDropdownLabel.textContent = `${count} selected`;
+        if (freqDropdownBtn) freqDropdownBtn.title = `Frequency (${count}): ${[...selectedFreqs].map(labelFor).join(', ')}`;
+    }
+}
+
+function populateFreqFilter() {
+    if (!freqOptionsList) return;
+    const freqOpts = [...new Set(mergedData.map(l => l.freqKey).filter(Boolean))];
+    const available = freqOrder.filter(k => freqOpts.includes(k));
+
+    freqOptionsList.innerHTML = '';
+
+    available.forEach(key => {
+        const info = freqColorMap[key] || { label: key };
+        const label = document.createElement('label');
+        label.className = 'multiselect-option';
+        label.dataset.freq = key;
+
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.value = key;
+        checkbox.checked = selectedFreqs.has(key);
+        checkbox.addEventListener('change', (e) => {
+            if (e.target.checked) {
+                selectedFreqs.add(key);
+            } else {
+                selectedFreqs.delete(key);
+            }
+            updateFreqDropdownLabel();
+            currentPage = 1;
+            applyFiltersAndRender();
+        });
+
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'opt-name';
+        nameSpan.textContent = info.label;
+
+        label.appendChild(checkbox);
+        label.appendChild(nameSpan);
+        freqOptionsList.appendChild(label);
+    });
+
+    updateFreqDropdownLabel();
+}
+
 function renderStats(links) {
     const total = links.length;
     const freqSet = new Set();
@@ -1161,6 +1254,10 @@ function renderWilayaCongestionChart(links) {
     const data80_90 = wilayaArray.map(w => w['80-90']);
     const data90_100 = wilayaArray.map(w => w['90-100']);
 
+    // Grow the chart vertically so every Wilaya label stays readable
+    const wilayaWrap = document.querySelector('.chart-wrap-wilaya');
+    if (wilayaWrap) wilayaWrap.style.height = `${Math.max(420, wilayaArray.length * 22)}px`;
+
     const ctx = document.getElementById('wilayaChart').getContext('2d');
     if (wilayaChartInstance) { wilayaChartInstance.destroy(); wilayaChartInstance = null; }
 
@@ -1303,7 +1400,6 @@ function applyFiltersAndRender() {
     const search = searchInput.value.trim().toLowerCase();
     const regionVal = regionFilter.value;
     const vendorVal = vendorFilter.value;
-    const freqVal = freqFilter.value;
     const typeVal = typeFilter.value;
     const sortVal = sortSelect.value;
     const mismatchOnly = mismatchFilter ? mismatchFilter.checked : false;
@@ -1329,8 +1425,8 @@ function applyFiltersAndRender() {
         });
     }
     if (vendorVal) filtered = filtered.filter(l => (l.vendor || 'Huawei') === vendorVal);
-    // Apply frequency filter
-    if (freqVal) filtered = filtered.filter(l => l.freqKey === freqVal);
+    // Apply frequency multi-select filter
+    if (selectedFreqs.size > 0) filtered = filtered.filter(l => selectedFreqs.has(l.freqKey));
     // Apply type filter
     if (typeVal) filtered = filtered.filter(l => l.type === typeVal);
     // Apply congestion multi-select filter
@@ -1457,16 +1553,8 @@ function updateFilterUI() {
         vendorFilter.innerHTML += `<option value="${vendor}" ${vendor === currentVendor ? 'selected' : ''}>${vendor}</option>`;
     });
 
-    // Update frequency dropdown
-    const currentFreqVal = freqFilter.value;
-    const freqOpts = [...new Set(mergedData.map(l => l.freqKey).filter(Boolean))];
-    freqFilter.innerHTML = '<option value="">All Frequencies</option>';
-    freqOrder.forEach(k => {
-        if (freqOpts.includes(k)) {
-            const info = freqColorMap[k];
-            freqFilter.innerHTML += `<option value="${k}" ${k===currentFreqVal?'selected':''}>${info.label}</option>`;
-        }
-    });
+    // Update frequency multi-select dropdown
+    populateFreqFilter();
 
     // Wilaya dropdown is already populated, no need to update options
 }
@@ -2329,10 +2417,117 @@ function hasSoftwareUpgradePath(link) {
     return (plan.layers || []).some(layer => (layer.channels || []).some(channel => channel.isUpgrade || channel.isAssociatedUpgrade));
 }
 
+function isLinkAtMaxCapacity(link) {
+    if (!link || !window.BackhaulEng || !window.matchEquipmentName) return false;
+    const vendor = link.vendor || 'Huawei';
+    const model = window.matchEquipmentName(vendor, [link.srcEquip, link.skEquip]);
+    const board = window.matchEquipmentName(vendor, [link.srcBoard, link.sinkBoard]);
+    const currentCs = link.otaPlan?.current?.cs || link.srcRadio?.bw || link.skRadio?.bw;
+    const currentMod = link.srcRadio?.mod || link.nokiaModulation || link.skRadio?.mod;
+    
+    if (!currentCs || !currentMod) return false;
+    
+    // Check if current CS is the maximum available in OTA plan
+    const plan = link.otaPlan;
+    if (!plan?.layers?.length) return false;
+    
+    const maxCs = Math.max(...plan.layers.map(layer => Number(layer.cs) || 0));
+    const isMaxCs = Number(currentCs) >= maxCs;
+    
+    // Check if current modulation is the maximum supported
+    const modOrder = window.BackhaulEng.modulationOrder(currentMod);
+    const odu = vendor === 'Huawei' ? window.BackhaulEng.getOdu(vendor, model) : window.BackhaulEng.getRadio(vendor, model);
+    const boardRec = vendor === 'Huawei' ? window.BackhaulEng.getBoard(vendor, board) : null;
+    
+    let maxModOrder = 0;
+    if (boardRec?.modCeilings) {
+        Object.values(boardRec.modCeilings).forEach(ceiling => {
+            const order = window.BackhaulEng.modulationOrder(ceiling);
+            if (order > maxModOrder) maxModOrder = order;
+        });
+    }
+    if (odu?.modMax) {
+        const order = window.BackhaulEng.modulationOrder(odu.modMax);
+        if (order > maxModOrder) maxModOrder = order;
+    }
+    if (vendor === 'Nokia' && odu?.modulation?.max) {
+        const order = window.BackhaulEng.modulationOrder(odu.modulation.max);
+        if (order > maxModOrder) maxModOrder = order;
+    }
+    
+    const isMaxMod = maxModOrder > 0 && modOrder >= maxModOrder;
+    
+    return isMaxCs && isMaxMod;
+}
+
+function getMaxCapacityInfo(link) {
+    if (!link || !window.BackhaulEng || !window.matchEquipmentName) return null;
+    const vendor = link.vendor || 'Huawei';
+    const model = window.matchEquipmentName(vendor, [link.srcEquip, link.skEquip]);
+    const board = window.matchEquipmentName(vendor, [link.srcBoard, link.sinkBoard]);
+    const currentCs = link.otaPlan?.current?.cs || link.srcRadio?.bw || link.skRadio?.bw;
+    const currentMod = link.srcRadio?.mod || link.nokiaModulation || link.skRadio?.mod;
+    
+    if (!currentCs || !currentMod) return null;
+    
+    const plan = link.otaPlan;
+    const maxCs = plan?.layers?.length ? Math.max(...plan.layers.map(layer => Number(layer.cs) || 0)) : null;
+    
+    const modOrder = window.BackhaulEng.modulationOrder(currentMod);
+    const odu = vendor === 'Huawei' ? window.BackhaulEng.getOdu(vendor, model) : window.BackhaulEng.getRadio(vendor, model);
+    const boardRec = vendor === 'Huawei' ? window.BackhaulEng.getBoard(vendor, board) : null;
+    
+    let maxModOrder = 0;
+    let maxModName = '';
+    if (boardRec?.modCeilings) {
+        Object.entries(boardRec.modCeilings).forEach(([mode, ceiling]) => {
+            const order = window.BackhaulEng.modulationOrder(ceiling);
+            if (order > maxModOrder) {
+                maxModOrder = order;
+                maxModName = ceiling;
+            }
+        });
+    }
+    if (odu?.modMax) {
+        const order = window.BackhaulEng.modulationOrder(odu.modMax);
+        if (order > maxModOrder) {
+            maxModOrder = order;
+            maxModName = odu.modMax;
+        }
+    }
+    if (vendor === 'Nokia' && odu?.modulation?.max) {
+        const order = window.BackhaulEng.modulationOrder(odu.modulation.max);
+        if (order > maxModOrder) {
+            maxModOrder = order;
+            maxModName = odu.modulation.max;
+        }
+    }
+    
+    return {
+        currentCs,
+        maxCs,
+        currentMod,
+        maxMod: maxModName || 'unknown',
+        isMaxCs: maxCs ? Number(currentCs) >= maxCs : false,
+        isMaxMod: maxModOrder > 0 && modOrder >= maxModOrder,
+    };
+}
+
 function createBackhaulUpgradeActionsMarkup(link, compact = false) {
-    const softwareButton = hasSoftwareUpgradePath(link)
-        ? `<button type="button" class="backhaul-link-upgrade-btn backhaul-link-upgrade-sw" data-backhaul-upgrade="software" title="Open the software upgrade planner for this link">${compact ? '<i class="fas fa-sliders"></i>' : 'SW upgrade <span class="backhaul-link-upgrade-mark" aria-hidden="true">&#9670;</span>'}</button>`
-        : '';
+    const hasSWPath = hasSoftwareUpgradePath(link);
+    const atMax = isLinkAtMaxCapacity(link);
+    const maxInfo = getMaxCapacityInfo(link);
+    
+    let softwareButton = '';
+    if (hasSWPath) {
+        if (atMax) {
+            const tooltip = `Max CS (${maxInfo?.currentCs || 'unknown'} MHz) and Max Modulation (${maxInfo?.currentMod || 'unknown'}) reached. Hardware upgrade recommended.`;
+            softwareButton = `<button type="button" class="backhaul-link-upgrade-btn backhaul-link-upgrade-sw backhaul-link-upgrade-disabled" data-backhaul-upgrade="software" disabled title="${tooltip}">${compact ? '<i class="fas fa-sliders"></i>' : 'SW upgrade <span class="backhaul-link-upgrade-mark" aria-hidden="true">&#9670;</span>'}</button>`;
+        } else {
+            softwareButton = `<button type="button" class="backhaul-link-upgrade-btn backhaul-link-upgrade-sw" data-backhaul-upgrade="software" title="Open the software upgrade planner for this link">${compact ? '<i class="fas fa-sliders"></i>' : 'SW upgrade <span class="backhaul-link-upgrade-mark" aria-hidden="true">&#9670;</span>'}</button>`;
+        }
+    }
+    
     const hwLabel = compact ? '<i class="fas fa-screwdriver-wrench"></i>' : 'HW upgrade <span class="backhaul-link-upgrade-mark" aria-hidden="true">&#9670;</span>';
     return `<span class="backhaul-link-upgrade-actions" role="group" aria-label="Upgrade actions">${softwareButton}<button type="button" class="backhaul-link-upgrade-btn backhaul-link-upgrade-hw" data-backhaul-upgrade="hardware" title="Open the hardware upgrade planner for this link">${hwLabel}</button></span>`;
 }
@@ -2852,6 +3047,7 @@ function uploadGneWorkbook(file, persist = true) {
     if (!file) return;
     const status = $('gneUploadStatus');
     status.textContent = 'Reading GNE inventory...';
+    if (persist) showUploadLoading('Uploading GNE workbook…');
     const formData = new FormData();
     formData.append('file', file);
     return fetch('/upload_gne', { method: 'POST', body: formData })
@@ -2872,6 +3068,8 @@ function uploadGneWorkbook(file, persist = true) {
             else markFileRestored(persist);
             $('gneTabCount').textContent = `${gnes.length.toLocaleString()} GNEs`;
             status.textContent = `${file.name} · ${gnes.length.toLocaleString()} in-service GNEs`;
+            const gneUploadLabel = $('gneUploadLabel');
+            if (gneUploadLabel) gneUploadLabel.textContent = `GNE loaded — ${gnes.length.toLocaleString()} GNEs`;
             populateGneInventoryFilters();
             refreshGneSiteOptions();
             renderGneRoutes();
@@ -2880,7 +3078,8 @@ function uploadGneWorkbook(file, persist = true) {
         .catch(error => {
             status.textContent = 'Workbook could not be loaded';
             showToast('GNE upload error: ' + error.message, 'error');
-        });
+        })
+        .finally(() => { if (persist) hideUploadLoading(); });
 }
 
 function fetchGneRoutes(siteCode) {
@@ -3287,6 +3486,13 @@ fileInputNokiaCongestion.addEventListener('change', function(e) {
     this.value = '';
 });
 
+fileInputGNE.addEventListener('change', function(e) {
+    const file = this.files[0];
+    if (!file) return;
+    uploadGneWorkbook(file);
+    this.value = '';
+});
+
 exportBtn.addEventListener('click', exportData);
 
 overviewTab.addEventListener('click', () => switchAnalyzerView('overview'));
@@ -3437,6 +3643,16 @@ uploadZoneNokiaCongestion.addEventListener('drop', e => {
     const file = e.dataTransfer.files[0];
     if (file && (file.name.endsWith('.xlsx') || file.name.endsWith('.xls'))) uploadNokiaCongestion(file);
     else showToast('Please drop a Nokia congestion Excel file', 'error');
+});
+
+uploadZoneGNE.addEventListener('dragover', e => { e.preventDefault(); uploadZoneGNE.style.borderColor = 'var(--accent)'; });
+uploadZoneGNE.addEventListener('dragleave', () => { uploadZoneGNE.style.borderColor = ''; });
+uploadZoneGNE.addEventListener('drop', e => {
+    e.preventDefault();
+    uploadZoneGNE.style.borderColor = '';
+    const file = e.dataTransfer.files[0];
+    if (file && (file.name.endsWith('.xlsx') || file.name.endsWith('.xls'))) uploadGneWorkbook(file);
+    else showToast('Please drop a GNE workbook Excel file (.xlsx/.xls)', 'error');
 });
 
 if (toggleUploadsBtn && uploadSection) {
@@ -3620,6 +3836,70 @@ if (congestionClearAllBtn) {
     });
 }
 
+// Frequency multi-select dropdown interactions
+if (freqDropdownBtn && freqDropdownMenu) {
+    freqDropdownBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const isOpen = !freqDropdownMenu.classList.contains('hidden');
+        if (isOpen) {
+            freqDropdownMenu.classList.add('hidden');
+            freqDropdownBtn.classList.remove('open');
+            freqDropdownBtn.setAttribute('aria-expanded', 'false');
+        } else {
+            freqDropdownMenu.classList.remove('hidden');
+            freqDropdownBtn.classList.add('open');
+            freqDropdownBtn.setAttribute('aria-expanded', 'true');
+        }
+    });
+
+    freqDropdownMenu.addEventListener('click', (e) => {
+        e.stopPropagation();
+    });
+
+    document.addEventListener('click', (e) => {
+        if (freqMultiselect && !freqMultiselect.contains(e.target)) {
+            freqDropdownMenu.classList.add('hidden');
+            freqDropdownBtn.classList.remove('open');
+            freqDropdownBtn.setAttribute('aria-expanded', 'false');
+        }
+    });
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !freqDropdownMenu.classList.contains('hidden')) {
+            freqDropdownMenu.classList.add('hidden');
+            freqDropdownBtn.classList.remove('open');
+            freqDropdownBtn.setAttribute('aria-expanded', 'false');
+        }
+    });
+}
+
+if (freqSelectAllBtn) {
+    freqSelectAllBtn.addEventListener('click', () => {
+        if (!freqOptionsList) return;
+        const checkboxes = freqOptionsList.querySelectorAll('input[type="checkbox"]');
+        checkboxes.forEach(cb => {
+            cb.checked = true;
+            selectedFreqs.add(cb.value);
+        });
+        updateFreqDropdownLabel();
+        currentPage = 1;
+        applyFiltersAndRender();
+    });
+}
+
+if (freqClearAllBtn) {
+    freqClearAllBtn.addEventListener('click', () => {
+        selectedFreqs.clear();
+        if (freqOptionsList) {
+            const checkboxes = freqOptionsList.querySelectorAll('input[type="checkbox"]');
+            checkboxes.forEach(cb => cb.checked = false);
+        }
+        updateFreqDropdownLabel();
+        currentPage = 1;
+        applyFiltersAndRender();
+    });
+}
+
 let searchRenderTimer = null;
 searchInput.addEventListener('input', () => {
     currentPage = 1;
@@ -3639,7 +3919,6 @@ regionChartFilter.addEventListener('change', () => {
     applyFiltersAndRender();
 });
 vendorFilter.addEventListener('change', () => { currentPage = 1; applyFiltersAndRender(); });
-freqFilter.addEventListener('change', () => { currentPage = 1; applyFiltersAndRender(); });
 typeFilter.addEventListener('change', () => { currentPage = 1; applyFiltersAndRender(); });
 const mismatchFilter = $('mismatchFilter');
 if (mismatchFilter) {
@@ -3670,22 +3949,41 @@ if (wilayaScaleToggleBtn) {
     });
 }
 
-clearBtn.addEventListener('click', () => {
+function resetAllFilters() {
     searchInput.value = '';
     regionFilter.value = '';
     regionChartFilter.value = '';
     selectedWilayas.clear();
     if (wilayaSearchInput) wilayaSearchInput.value = '';
+    if (wilayaChartSearchInput) wilayaChartSearchInput.value = '';
     vendorFilter.value = '';
-    freqFilter.value = '';
+    selectedFreqs.clear();
     typeFilter.value = '';
     selectedCongestions.clear();
+    if (mismatchFilter) mismatchFilter.checked = false;
     sortSelect.value = 'bwUtil-desc';
     populateWilayaFilter();
     populateCongestionFilter();
+    populateFreqFilter();
+    syncWilayaCheckboxes();
+    updateWilayaDropdownLabel();
+    [wilayaDropdownMenu, wilayaChartDropdownMenu].forEach(menu => menu?.classList.add('hidden'));
+    [wilayaDropdownBtn, wilayaChartDropdownBtn].forEach(button => {
+        button?.classList.remove('open');
+        button?.setAttribute('aria-expanded', 'false');
+    });
+    if (freqDropdownMenu) freqDropdownMenu.classList.add('hidden');
+    if (freqDropdownBtn) {
+        freqDropdownBtn.classList.remove('open');
+        freqDropdownBtn.setAttribute('aria-expanded', 'false');
+    }
     currentPage = 1;
     applyFiltersAndRender();
-});
+}
+
+clearBtn.addEventListener('click', resetAllFilters);
+const overviewResetBtn = $('overviewResetBtn');
+if (overviewResetBtn) overviewResetBtn.addEventListener('click', resetAllFilters);
 
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
     if (!localStorage.getItem('mw-theme')) {

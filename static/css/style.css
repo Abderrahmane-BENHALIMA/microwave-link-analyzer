@@ -88,7 +88,7 @@ a { color: var(--accent); text-decoration: none; }
 .btn-outline { background: transparent; border: 1.5px solid var(--border); }
 .btn-outline:hover { background: var(--surface2); }
 .btn-icon { padding: 9px 12px; font-size: 16px; }
-#fileInputMLR, #fileInputCongestion, #fileInputNokiaLinkTable, #fileInputNokiaCongestion { display: none; }
+#fileInputMLR, #fileInputCongestion, #fileInputNokiaLinkTable, #fileInputNokiaCongestion, #fileInputGNE { display: none; }
 .upload-row {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -184,6 +184,8 @@ a { color: var(--accent); text-decoration: none; }
 .wilaya-chart-controls {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 8px;
     margin: 0 12px;
 }
@@ -200,6 +202,16 @@ a { color: var(--accent); text-decoration: none; }
 }
 .wilaya-chart-controls select:hover {
     border-color: var(--accent);
+}
+.wilaya-chart-controls .multiselect-btn {
+    height: 34px;
+    min-width: 150px;
+    padding: 6px 10px;
+    border-radius: 7px;
+    font-size: 12px;
+}
+.wilaya-chart-controls .multiselect-dropdown {
+    z-index: 20;
 }
 .wilaya-chart-body {
     margin-top: 12px;
@@ -988,6 +1000,9 @@ body {
 .ota-capsule.associated-upgrade { border-color: #805ad5; background: #faf5ff; color: #553c9a; font-weight: 900; box-shadow: 0 0 0 2px rgba(128, 90, 213, .18); }
 .ota-capsule.current { border-color: #e53e3e; background: #fff5f5; color: #9b2c2c; font-weight: 900; box-shadow: 0 0 0 2px rgba(229, 62, 62, .28); }
 .ota-capsule.upgrade { border-color: #2f855a; background: #f0fff4; color: #276749; font-weight: 900; box-shadow: 0 0 0 2px rgba(47, 133, 90, .18); }
+.ota-capsule.clickable { cursor: pointer; transition: transform 0.15s ease, box-shadow 0.15s ease; }
+.ota-capsule.clickable:hover { transform: translateY(-1px); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15); }
+.ota-capsule.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ota-empty { color: var(--text2); font-size: 10px; font-style: normal; }
 .link-card .card-footer { margin-top: auto; padding-top: 6px; }
 .link-card .card-footer .type-badge { border-radius: 5px; padding: 4px 8px; }
@@ -1286,6 +1301,8 @@ body {
 [data-theme="dark"] .ota-capsule.associated-upgrade { background: #392d58; border-color: #a48be4; color: #e1d5ff; }
 [data-theme="dark"] .ota-capsule.current { background: #512b31; border-color: #ed7378; color: #ffd4d6; }
 [data-theme="dark"] .ota-capsule.upgrade { background: #1d493a; border-color: #55ad80; color: #c6f2d9; }
+[data-theme="dark"] .ota-capsule.clickable:hover { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4); }
+[data-theme="dark"] .ota-capsule.selected { outline-color: #ef5350; }
 
 .card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .card-share-actions { display: inline-flex; gap: 4px; margin-left: auto; }
@@ -1317,9 +1334,6 @@ body {
 [data-theme="dark"] .backhaul-link-upgrade-hw:hover, [data-theme="dark"] .backhaul-link-upgrade-hw:focus-visible { color: #ffcc80; border-color: #ffb74d; background: rgba(255, 183, 77, 0.2); }
 .links-table .backhaul-link-upgrade-actions { margin-left: 4px; }
 .links-table .backhaul-link-upgrade-btn { font-size: 8px; padding: 0 4px; }
-.wilaya-chart-filter-bar { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; color: var(--text2); font-size: 12px; }
-.wilaya-chart-filter-bar .multiselect-btn { height: 34px; min-width: 150px; padding: 6px 10px; border-radius: 7px; font-size: 12px; }
-.wilaya-chart-filter-bar .multiselect-dropdown { z-index: 20; }
 .wilaya-chart-reset { height: 34px; padding: 6px 10px; font-size: 11px; white-space: nowrap; }
 .links-table .frequency-predicted.table-prediction {
     display: inline-block; padding: 0 3px; border-radius: 3px;
@@ -1333,7 +1347,7 @@ body {
 }
 @media (max-width: 560px) {
     .card-grid { grid-template-columns: 1fr; }
-    .wilaya-chart-filter-bar { align-items: flex-start; flex-direction: column; }
+    .wilaya-chart-controls { justify-content: flex-start; }
 }
 
 /* Checkbox Filter */
@@ -1480,7 +1494,7 @@ body {
 .wilaya-chart-section { margin: 0; }
 .wilaya-chart-summary { padding: 10px 14px; }
 .wilaya-chart-body { padding: 0 12px 12px; }
-.chart-wrap-wilaya { height: 280px; }
+.chart-wrap-wilaya { height: 420px; }
 .workspace-empty { margin-bottom: 12px; }
 #controlsWrap { margin-bottom: 10px; }
 .controls-heading { margin-bottom: 8px; }
@@ -1611,6 +1625,38 @@ body {
 .backhaul-nokia-guide p:last-child { margin: 5px 0 0; }
 .backhaul-software { margin-bottom: 12px; }
 .backhaul-software-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.backhaul-ota-layers-container { margin: 12px 0; }
+.backhaul-ota-layers-container .ota-plan { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.backhaul-ota-layers-container .ota-plan summary { padding: 10px 12px; cursor: pointer; font-weight: 600; color: var(--text); }
+.backhaul-ota-layers-container .ota-plan-body { padding: 12px; border-top: 1px solid var(--border); }
+.backhaul-ota-layers-container .ota-current { margin-bottom: 10px; font-size: 11px; color: var(--text2); }
+.backhaul-ota-layers-container .ota-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 10px; font-size: 10px; color: var(--text2); }
+.backhaul-ota-layers-container .ota-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.backhaul-ota-layers-container .legend-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.backhaul-ota-layers-container .current-dot { background: #e53e3e; }
+.backhaul-ota-layers-container .downgrade-dot { background: #dd6b20; }
+.backhaul-ota-layers-container .upgrade-dot { background: #2f855a; }
+.backhaul-ota-layers-container .neutral-dot { background: #718096; }
+.backhaul-ota-layers-container .ota-layers { display: grid; gap: 8px; }
+.backhaul-ota-layers-container .ota-layer { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 8px; align-items: start; }
+.backhaul-ota-layers-container .ota-layer-label { display: grid; gap: 2px; padding-top: 5px; color: var(--text); font-size: 10px; font-weight: 600; }
+.backhaul-ota-layers-container .ota-layer-label small { color: var(--text2); font-size: 9px; font-weight: 400; }
+.backhaul-ota-layers-container .ota-capsules { display: flex; flex-wrap: wrap; gap: 4px; }
+.backhaul-ota-layers-container .ota-capsule { display: inline-flex; align-items: center; padding: 5px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface2); color: var(--text2); font-size: 9px; line-height: 1; white-space: nowrap; }
+.backhaul-ota-layers-container .ota-capsule.current { border-color: #e53e3e; background: #fff5f5; color: #9b2c2c; font-weight: 700; }
+.backhaul-ota-layers-container .ota-capsule.upgrade { border-color: #2f855a; background: #f0fff4; color: #276749; font-weight: 700; }
+.backhaul-ota-layers-container .ota-capsule.downgrade { border-color: #dd6b20; background: #fffaf0; color: #c05621; font-weight: 700; }
+.backhaul-ota-layers-container .ota-capsule.associated { border-color: #d69e2e; background: #fffaf0; color: #975a16; font-weight: 700; }
+.backhaul-ota-layers-container .ota-capsule.associated-upgrade { border-color: #805ad5; background: #faf5ff; color: #553c9a; font-weight: 700; }
+.backhaul-ota-layers-container .ota-capsule.clickable { cursor: pointer; transition: transform 0.15s ease, box-shadow 0.15s ease; }
+.backhaul-ota-layers-container .ota-capsule.clickable:hover { transform: translateY(-1px); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15); }
+.backhaul-ota-layers-container .ota-capsule.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
+[data-theme="dark"] .backhaul-ota-layers-container .ota-capsule.current { background: #512b31; border-color: #ed7378; color: #ffd4d6; }
+[data-theme="dark"] .backhaul-ota-layers-container .ota-capsule.upgrade { background: #1d493a; border-color: #55ad80; color: #c6f2d9; }
+[data-theme="dark"] .backhaul-ota-layers-container .ota-capsule.downgrade { background: #4d3323; border-color: #dd8a4c; color: #ffd1a8; }
+[data-theme="dark"] .backhaul-ota-layers-container .ota-capsule.associated { background: #4a3e21; border-color: #d6ad4d; color: #ffe29a; }
+[data-theme="dark"] .backhaul-ota-layers-container .ota-capsule.associated-upgrade { background: #392d58; border-color: #a48be4; color: #e1d5ff; }
+[data-theme="dark"] .backhaul-ota-layers-container .ota-capsule.selected { outline-color: #ef5350; }
 .backhaul-filter-panel { margin-bottom: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface2); }
 .backhaul-filter-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .backhaul-filter-heading strong { display: block; margin-top: 2px; color: var(--text); font-size: 12px; }
@@ -1737,6 +1783,8 @@ body {
 .backhaul-report-warnings { border-left: 3px solid #d97706; background: rgba(217, 119, 6, .06); }
 .backhaul-report-warnings ul { margin: 0; padding-left: 18px; }
 .backhaul-report-warnings li { margin: 3px 0; }
+.backhaul-report-warnings li.warning-high { color: var(--accent); font-weight: 600; }
+.backhaul-report-warnings li.warning-medium { color: #b45309; }
 .backhaul-coord { padding: 9px 11px; border-radius: 7px; font-size: 10px; line-height: 1.5; }
 .backhaul-coord-green { background: rgba(21, 128, 61, .08); border-left: 3px solid #15803d; color: var(--text); }
 .backhaul-coord-amber { background: rgba(217, 119, 6, .08); border-left: 3px solid #d97706; color: var(--text); }
@@ -1759,6 +1807,8 @@ body {
     .backhaul-upgrade-link { grid-column: auto; }
     .backhaul-filter-heading { align-items: flex-start; flex-direction: column; }
     .backhaul-work-order-row { align-items: stretch; flex-direction: column; }
+    .backhaul-ota-layers-container .ota-layer { grid-template-columns: 1fr; }
+    .backhaul-ota-layers-container .ota-layer-label { padding-top: 0; }
 }
 
 /* Software card subtabs */
@@ -1815,3 +1865,98 @@ body {
 .links-table .td-backhaul .backhaul-link-upgrade-actions { margin-left: 0; }
 .links-table .td-backhaul .backhaul-link-upgrade-btn { font-size: 10px; padding: 2px 6px; }
 .links-table .td-backhaul .backhaul-link-upgrade-btn i { font-size: 9px; }
+
+/* ===== Dark Mode Contrast Fixes ===== */
+[data-theme="dark"] {
+    /* Congestion stat numbers */
+    #cong70, #cong80 { color: #fbbf24; }
+    #cong00 { color: #4ade80; }
+    #statCongested, #cong90 { color: #f87171; }
+    #congNA { color: #94a3b8; }
+
+    /* Station high/low indicators */
+    .station-high { color: #f87171 !important; }
+    .station-low { color: #60a5fa !important; }
+
+    /* Utilization badges (non-overridden) */
+    .util-critical { color: #f87171 !important; }
+    .util-high { color: #fb923c !important; }
+    .util-mid { color: #fbbf24 !important; }
+    .util-low { color: #4ade80 !important; }
+    .util-na, .util-grey, .util-gray { color: #94a3b8 !important; }
+
+    /* Vendor badges */
+    .vendor-badge.vendor-huawei { color: #f87171; }
+    .vendor-badge.vendor-nokia { color: #60a5fa; }
+
+    /* RSL legend colors */
+    .rsl-legend .rsl-excellent { color: #4ade80; }
+    .rsl-legend .rsl-good { color: #a3e635; }
+    .rsl-legend .rsl-fair { color: #fbbf24; }
+    .rsl-legend .rsl-weak { color: #fb923c; }
+    .rsl-legend .rsl-poor { color: #f87171; }
+    .rsl-legend .rsl-na { color: #94a3b8; }
+
+    /* Backhaul recommendation colors */
+    .backhaul-recommendation-title strong { color: #4ade80; }
+    .backhaul-recommendation-row:not(.recommended) .backhaul-recommendation-title strong { color: #60a5fa; }
+    .backhaul-antenna-recommendation.available > i { color: #4ade80; }
+    .backhaul-antenna-recommendation.warning > i { color: #fbbf24; }
+    .backhaul-antenna-recommendation.blocked > i { color: #f87171; }
+    .backhaul-compat-item.available .backhaul-compat-icon { color: #4ade80; }
+    .backhaul-compat-item.blocked .backhaul-compat-icon { color: #f87171; }
+    .backhaul-report-check.pass > i { color: #4ade80; }
+    .backhaul-report-check.warn > i, .backhaul-report-check.unknown > i { color: #fbbf24; }
+    .backhaul-report-warnings li.warning-high { color: #f87171; }
+    .backhaul-report-warnings li.warning-medium { color: #fbbf24; }
+    .backhaul-pathloss h4 { color: #38bdf8; }
+    .backhaul-fit-ok { color: #4ade80; }
+    .backhaul-fit-bad { color: #f87171; }
+    .backhaul-alert i { color: #fbbf24; }
+
+    /* Backhaul card heading accents */
+    #backhaulLinkDesign .backhaul-card-heading > i { color: #60a5fa; }
+    #backhaulLinkDesign .backhaul-card-heading .eyebrow { color: #60a5fa; }
+    .backhaul-guidance .backhaul-card-heading > i { color: #4ade80; }
+    .backhaul-guidance .backhaul-card-heading .eyebrow { color: #4ade80; }
+    #backhaulSoftwareSection .backhaul-card-heading > i { color: #a78bfa; }
+    #backhaulSoftwareSection .backhaul-card-heading .eyebrow { color: #a78bfa; }
+    .backhaul-filter-heading .eyebrow { color: #a78bfa; }
+    .backhaul-report .backhaul-card-heading > i { color: #38bdf8; }
+    .backhaul-report .backhaul-card-heading .eyebrow { color: #38bdf8; }
+
+    /* Frequency predicted tooltip */
+    .frequency-predicted { color: #fbbf24; background: rgba(251, 191, 36, 0.15); border-color: rgba(251, 191, 36, 0.4); }
+
+    /* OTA capsules (already have dark overrides, ensure consistency) */
+    .ota-capsule.associated-upgrade { color: #c4b5fd; }
+
+    /* GNE map and legend */
+    .legend-node.destination { border-color: #4ade80; background: rgba(74, 222, 128, 0.15); }
+    .legend-line.efficient { border-top-color: #4ade80; }
+    .efficient-tag { background: rgba(74, 222, 128, 0.15); color: #4ade80; }
+
+    /* Links table power readings (already have dark overrides, ensure consistency) */
+    .links-table td.td-power .rx-power.rsl-excellent { color: #4ade80; }
+    .links-table td.td-power .rx-power.rsl-good { color: #a3e635; }
+    .links-table td.td-power .rx-power.rsl-fair { color: #fbbf24; }
+    .links-table td.td-power .rx-power.rsl-weak { color: #fb923c; }
+    .links-table td.td-power .rx-power.rsl-poor { color: #f87171; }
+
+    /* General text contrast improvements */
+    .card-title, .card-title > div > span { color: var(--text); }
+    .eyebrow { color: var(--text2); }
+    .text-muted { color: var(--text2); }
+    .result-count { color: var(--text2); }
+    .chart-note { color: var(--text2); }
+    .workspace-section-heading p:not(.eyebrow) { color: var(--text2); }
+    .backhaul-card-heading p:not(.eyebrow) { color: var(--text2); }
+
+    /* Ensure all text elements inherit properly */
+    .card, .link-card, .stat-item, .upload-zone, .filter-pills .pill {
+        color: var(--text);
+    }
+
+    /* Scrollbar and selection */
+    ::selection { background: rgba(255, 123, 114, 0.3); color: #fff; }
+}

@@ -41,6 +41,20 @@ A comprehensive Flask web application for analyzing **Huawei** and **Nokia** Mic
 - **Upgrade Destination** – highlights compatible higher CS channels for capacity expansion.
 - **OTA Mismatch Warnings** – flags discrepancies between reported MLR channel spacing and OTA channel raster plans.
 
+### MW Backhaul Design Studio (Alpha)
+A dedicated **Backhaul design** workspace tab for planning new microwave links, hardware upgrades and software-only upgrades. It is decision-support only — all RF validation (link budget, rain fade, RSL, fade margin, availability) remains in Pathloss.
+
+- **New link / hardware design** – distance-first recommendations ranked by capacity fit, frequency preference (short hops → higher band, long hops → lower band for reach) and smallest covering dish, using the OTA plan from `Frequencies_OTA.csv` (served by `GET /alpha/frequency-plan`).
+- **Equipment database** – Huawei ODUs (XMC-2, XMC-3, XMC-3E, XMC-5D, XMC-5D Pro), IF boards (ISV 3, ISM 6, ISM 8, ISM 10), E-band identifiers (MXUF4, MXXI4B, MXXI5E, MXUG4) and Nokia radios (MPT-HC, MPT-HLS, MPT-HQAM, MPT-MC, UBT-m, UBT-T) with confidence levels (VERIFIED / VERIFIED_WITH_CONDITIONS / COMPANY_DATA / ASSUMPTION / REQUIRES_VERIFICATION / NOT_SUPPORTED). Nothing is invented: unknown capabilities are flagged for verification.
+- **Capacity engine** – theoretical per-carrier / aggregate / planning capacities from channel spacing × spectral efficiency × efficiency, with explicit notes (1+1 protection does not add capacity, XPIC/CA are conditional, UBT-m is single-carrier E-band, UBT-T carrier mode is set at commissioning).
+- **Compatibility checks** – Djezzy frequency-plan CS check, ODU + IF-board + operating-mode rules, Nokia frequency-family / CS / modulation / endpoint checks, modulation ceilings and carrier-aggregation rules, aggregated into GREEN / AMBER / RED / GREY statuses.
+- **Frequency coordination** – optional Site A / opposite-site entry shows the frequencies and channel spacing already loaded at those sites and warns when a selected duplex pair is already in use on a shared endpoint; adjacent-channel review is left to the engineer.
+- **Traffic classes & 5G** – Terminal (450 Mbit/s), Medium (1 Gbit/s), High (2–4 Gbit/s) reference tiers; 5G sites get a busy-hour forecast reminder (no fixed multiplier assumed); non-terminal/aggregation sites are warned to check the whole path's usage.
+- **Higher-capacity guidance** – for targets above 1 Gbit/s the studio suggests wider channel spacing, carrier aggregation on a second frequency, SDB with E-band, or an 80 GHz E-band design for short paths.
+- **Design scenarios** – new site/link (new antennas and equipment), same-antenna hot swap, or new-link hardware upgrade; an existing-link selector pre-fills the design from the loaded inventory.
+- **Hardware upgrade sub-tab** – pick an inventoried link, compare current vs proposed radio/board/ODU, band, CS, duplex channel, modulation, radio configuration and antenna diameters, with a compatibility alert and a generated hardware upgrade plan.
+- **Software upgrade sub-tab** – pick an inventoried link, choose only the CS / duplex channels / modulations available in its parsed OTA upgrade plan, review current vs planned configuration, frequency-reuse conflicts with adjacent links, and a compatibility review. The **Generate the Work Order** button is intentionally disabled (grey) until the work-order phase is implemented.
+
 ### Search, Filter & Multi-Sheet Excel Export
 - Search by Link Name, Site Code, or NE Name.
 - Filter by Region, Multiple Wilayas (multi-select checkable list), Vendor (Huawei, Nokia), Frequency Band, Link Type (PLA/Port), and Congestion Range.
@@ -48,7 +62,8 @@ A comprehensive Flask web application for analyzing **Huawei** and **Nokia** Mic
 - **Export to Excel** – exports formatted multi-vendor merged data (with Wilaya, Protection, Vendor, and RF metrics) and Congestion Summary sheets to `.xlsx`.
 
 ### UI & Aesthetics
-- **Header Actions & Direct Upload Buttons** – 4 direct upload buttons in the top header (`Huawei MLR`, `Huawei Congestion`, `Nokia Links`, `Nokia Congestion`) alongside theme toggle and Excel export.
+- **Header Actions & Direct Upload Buttons** – 5 direct upload buttons in the top header (`Huawei MLR`, `Huawei Congestion`, `Nokia Links`, `Nokia Congestion`, `GNE workbook`) alongside theme toggle and Excel export.
+- **Full-Screen Upload Loader** – a full-screen loading overlay is shown whenever a report (MLR, Huawei/Nokia congestion, Nokia Link Table or GNE workbook) is uploaded, with a per-file status message; concurrent uploads are handled safely.
 - **Space-Optimized Collapsible Dropzones** – upload dropzone cards automatically collapse once reports are loaded with a one-click "Re-upload Reports" toggle to maximize dashboard viewing area.
 - **Compact Search & Filter Explorer** – space-optimized search bar with live autocomplete, multi-Wilaya selector, vendor filters, and quick reset.
 - **Dark / Light Mode Toggle** with persistent user preference.
@@ -103,20 +118,23 @@ pytest
 
 ```
 microwave-link-analyzer/
-├── app.py                      # Flask application and REST routes
+├── app.py                      # Flask application and REST routes (incl. /alpha/frequency-plan)
 ├── parser.py                   # Parsing logic (Huawei MLR, Nokia Link Table, Congestion, OTA plans)
 ├── Frequencies_OTA.csv         # OTA frequency raster database
 ├── Wilayas.csv                 # Algerian Wilayas and regional site codes
 ├── requirements.txt            # Python package dependencies
 ├── test_freq_analysis.py       # Pytest unit tests suite
+├── test_alpha_design.py        # Alpha Backhaul Design Studio tests
 ├── README.md                   # Project documentation
 ├── templates/
-│   └── index.html              # Dashboard HTML template
+│   └── index.html              # Dashboard HTML template (incl. Backhaul design tab)
 └── static/
     ├── css/
     │   └── style.css           # Modern styles, Card/Table views, Dark mode
     └── js/
-        └── app.js              # Interactive UI, charts, OTA visualization, filtering
+        ├── app.js              # Interactive UI, charts, OTA visualization, filtering
+        ├── backhaul_data.js    # Alpha equipment database, capacity engine, compatibility rules
+        └── backhaul.js         # Alpha Backhaul Design Studio logic (design / hardware / software)
 ```
 
 ## Author
