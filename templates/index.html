@@ -11,7 +11,7 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v=28) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v=31) }}">
 </head>
 <body>
 <div class="startup-loading-overlay hidden" id="startupLoadingOverlay" role="status" aria-live="polite" aria-atomic="true" tabindex="-1">
@@ -22,6 +22,15 @@
         <h2>Restoring your workspace</h2>
         <p id="startupLoadingMessage">Loading files saved in this browser…</p>
         <progress id="startupLoadingProgress" value="0" max="1" aria-label="Workspace restoration progress"></progress>
+    </div>
+</div>
+<div class="startup-loading-overlay hidden" id="uploadLoadingOverlay" role="status" aria-live="polite" aria-atomic="true" tabindex="-1">
+    <div class="startup-loading-card">
+        <div class="startup-loading-mark" aria-hidden="true"><i class="fas fa-cloud-arrow-up"></i></div>
+        <div class="startup-loading-spinner" aria-hidden="true"></div>
+        <p class="eyebrow">DATA UPLOAD</p>
+        <h2>Uploading report</h2>
+        <p id="uploadLoadingMessage">Please wait while the file is processed…</p>
     </div>
 </div>
 <div class="app">
@@ -42,6 +51,7 @@
             <input type="file" id="fileInputCongestion" accept=".xlsx,.xls" title="Choose Huawei congestion Excel file" aria-label="Choose Huawei congestion Excel file" />
             <input type="file" id="fileInputNokiaLinkTable" accept=".xlsx,.xls" title="Choose Nokia Link Table Excel file" aria-label="Choose Nokia Link Table Excel file" />
             <input type="file" id="fileInputNokiaCongestion" accept=".xlsx,.xls" title="Choose Nokia congestion Excel file" aria-label="Choose Nokia congestion Excel file" />
+            <input type="file" id="fileInputGNE" accept=".xlsx,.xls" title="Choose GNE workbook" aria-label="Choose GNE workbook" />
             <button class="btn btn-success" id="exportBtn">
                 <i class="fas fa-file-excel"></i> Export Excel
             </button>
@@ -63,9 +73,12 @@
         <div>
             <p class="eyebrow">MICROWAVE PERFORMANCE DESK</p>
             <h2>See the health of every link at a glance.</h2>
-            <p class="intro-copy">Import your MLR and congestion reports to compare radio paths, identify pressure points, and prepare a clean Excel export.</p>
+            <p class="intro-copy">Import your Huawei MLR, capacity, and Nokia link reports to compare radio paths, identify pressure points, and prepare a clean Excel export.</p>
         </div>
         <div class="intro-strip-actions">
+            <button type="button" class="btn btn-outline" id="overviewResetBtn" title="Reset all filters">
+                <i class="fas fa-rotate-left"></i> Reset filters
+            </button>
             <button type="button" class="btn btn-outline toggle-upload-btn hidden" id="toggleUploadsBtn" title="Manage uploaded reports">
                 <i class="fas fa-cloud-arrow-up"></i> <span id="toggleUploadsLabel">Manage reports</span>
             </button>
@@ -84,24 +97,29 @@
             <i class="fas fa-cloud-arrow-up" aria-hidden="true"></i>
         </div>
         <div class="upload-row" id="uploadRow">
-            <button type="button" class="card upload-zone" id="uploadZoneMLR" onclick="document.getElementById('fileInputMLR').click()" aria-label="Select MLR CSV">
+            <button type="button" class="card upload-zone" id="uploadZoneMLR" onclick="document.getElementById('fileInputMLR').click()" aria-label="Select Huawei MLR CSV">
                 <div class="upload-icon"><i class="fas fa-file-csv"></i></div>
-                <div class="upload-copy"><p class="upload-kicker">01 / LINK INVENTORY</p><p><strong id="mlrUploadLabel">Select MLR CSV</strong> or click to browse</p><p class="hint">Skips first 11 lines automatically</p></div>
+                <div class="upload-copy"><p class="upload-kicker">01 / HUAWEI LINK INVENTORY</p><p><strong id="mlrUploadLabel">Select Huawei MLR CSV</strong> or click to browse</p><p class="hint">Skips first 11 lines automatically</p></div>
                 <i class="fas fa-arrow-up-right-from-square upload-arrow" aria-hidden="true"></i>
             </button>
             <button type="button" class="card upload-zone" id="uploadZoneCongestion" onclick="document.getElementById('fileInputCongestion').click()" aria-label="Select Huawei congestion file">
                 <div class="upload-icon"><i class="fas fa-file-excel"></i></div>
-                <div class="upload-copy"><p class="upload-kicker">02 / CAPACITY REPORT</p><p><strong id="congestionUploadLabel">Select congestion file</strong> or click to browse</p><p class="hint">Supports .xlsx and .xls files</p></div>
+                <div class="upload-copy"><p class="upload-kicker">02 / HUAWEI CAPACITY REPORT</p><p><strong id="congestionUploadLabel">Select Huawei congestion file</strong> or click to browse</p><p class="hint">Supports .xlsx and .xls files</p></div>
                 <i class="fas fa-arrow-up-right-from-square upload-arrow" aria-hidden="true"></i>
             </button>
             <button type="button" class="card upload-zone" id="uploadZoneNokiaLinkTable" onclick="document.getElementById('fileInputNokiaLinkTable').click()" aria-label="Select Nokia Link Table">
                 <div class="upload-icon"><i class="fas fa-file-excel"></i></div>
-                <div class="upload-copy"><p class="upload-kicker">03 / NOKIA LINK INVENTORY</p><p><strong id="nokiaLinkTableUploadLabel">Select Nokia Link Table</strong> or click to browse</p><p class="hint">Reads the Link Table sheet</p></div>
+                <div class="upload-copy"><p class="upload-kicker">03 / NOKIA LINK TABLE</p><p><strong id="nokiaLinkTableUploadLabel">Select Nokia Link Table</strong> or click to browse</p><p class="hint">Reads the Link Table sheet</p></div>
                 <i class="fas fa-arrow-up-right-from-square upload-arrow" aria-hidden="true"></i>
             </button>
             <button type="button" class="card upload-zone" id="uploadZoneNokiaCongestion" onclick="document.getElementById('fileInputNokiaCongestion').click()" aria-label="Select Nokia congestion file">
                 <div class="upload-icon"><i class="fas fa-file-excel"></i></div>
                 <div class="upload-copy"><p class="upload-kicker">04 / NOKIA CAPACITY REPORT</p><p><strong id="nokiaCongestionUploadLabel">Select Nokia congestion file</strong> or click to browse</p><p class="hint">Reads the NFM-P Link Table sheet</p></div>
+                <i class="fas fa-arrow-up-right-from-square upload-arrow" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="card upload-zone" id="uploadZoneGNE" onclick="document.getElementById('fileInputGNE').click()" aria-label="Select GNE workbook">
+                <div class="upload-icon"><i class="fas fa-diagram-project"></i></div>
+                <div class="upload-copy"><p class="upload-kicker">05 / GNE INVENTORY</p><p><strong id="gneUploadLabel">Select GNE workbook</strong> or click to browse</p><p class="hint">Required before tracing GNE routes</p></div>
                 <i class="fas fa-arrow-up-right-from-square upload-arrow" aria-hidden="true"></i>
             </button>
         </div>
@@ -280,6 +298,7 @@
                 <label class="backhaul-field"><span>Duplex channel</span><select id="backhaulSoftwareChannel" disabled><option value="">Select a channel spacing</option></select></label>
                 <label class="backhaul-field"><span>Modulation</span><select id="backhaulSoftwareMod" disabled><option value="">Select a link</option></select></label>
             </div>
+            <div id="backhaulSoftwareOtaLayers" class="backhaul-ota-layers-container"></div>
             <div class="backhaul-alerts" id="backhaulSoftwareAlerts" aria-live="polite"></div>
             <div class="backhaul-config-compare">
                 <section class="backhaul-config-card backhaul-current-config"><div class="backhaul-config-title"><span class="backhaul-config-dot"></span><div><p class="eyebrow">CURRENT CONFIGURATION</p><h4 id="backhaulCurrentConfigTitle">Select a link to inspect its current configuration</h4></div></div><div id="backhaulCurrentConfig" class="backhaul-config-details">Current radio, frequency, channel spacing and modulation will be shown from the loaded inventory.</div></section>
@@ -329,7 +348,7 @@
     </div>
 
     <!-- Wilayas Congestion Chart (Expandable) -->
-    <details class="card wilaya-chart-section hidden" id="wilayaChartCard">
+    <details class="card wilaya-chart-section hidden" id="wilayaChartCard" open>
         <summary class="wilaya-chart-summary">
             <div class="summary-content">
                 <p class="eyebrow">WILAYA DISTRIBUTION</p>
@@ -342,22 +361,6 @@
                     <option value="Center">Center</option>
                     <option value="East">East</option>
                 </select>
-                <select id="wilayaSortSelect" title="Sort wilaya chart" aria-label="Sort wilaya chart">
-                    <option value="total-desc">Total Links (High→Low)</option>
-                    <option value="total-asc">Total Links (Low→High)</option>
-                    <option value="congestion-desc">Total Congestion (High→Low)</option>
-                    <option value="congestion-asc">Total Congestion (Low→High)</option>
-                    <option value="alphabetical">Alphabetical (A→Z)</option>
-                </select>
-                <button type="button" class="btn btn-outline scale-toggle-btn" id="wilayaScaleToggleBtn" title="Toggle chart scale">
-                    <i class="fas fa-chart-bar" id="wilayaScaleIcon"></i> <span id="wilayaScaleLabel">Linear Scale</span>
-                </button>
-            </div>
-            <span class="summary-icon"><i class="fas fa-chevron-down"></i></span>
-        </summary>
-        <div class="wilaya-chart-body">
-            <div class="wilaya-chart-filter-bar">
-                <span>Filter distribution by Wilaya:</span>
                 <div class="custom-multiselect" id="wilayaChartMultiselect">
                     <button type="button" class="multiselect-btn" id="wilayaChartDropdownBtn" aria-haspopup="true" aria-expanded="false" title="Filter by Wilayas">
                         <span class="multiselect-label" id="wilayaChartDropdownLabel">All Wilayas</span>
@@ -377,10 +380,23 @@
                         <div class="multiselect-options" id="wilayaChartOptionsList"></div>
                     </div>
                 </div>
+                <select id="wilayaSortSelect" title="Sort wilaya chart" aria-label="Sort wilaya chart">
+                    <option value="total-desc">Total Links (High→Low)</option>
+                    <option value="total-asc">Total Links (Low→High)</option>
+                    <option value="congestion-desc">Total Congestion (High→Low)</option>
+                    <option value="congestion-asc">Total Congestion (Low→High)</option>
+                    <option value="alphabetical">Alphabetical (A→Z)</option>
+                </select>
+                <button type="button" class="btn btn-outline scale-toggle-btn" id="wilayaScaleToggleBtn" title="Toggle chart scale">
+                    <i class="fas fa-chart-bar" id="wilayaScaleIcon"></i> <span id="wilayaScaleLabel">Linear Scale</span>
+                </button>
                 <button type="button" class="btn btn-outline wilaya-chart-reset" id="wilayaChartResetBtn" title="Reset region and Wilaya filters">
                     <i class="fas fa-rotate-left" aria-hidden="true"></i> Reset filters
                 </button>
             </div>
+            <span class="summary-icon"><i class="fas fa-chevron-down"></i></span>
+        </summary>
+        <div class="wilaya-chart-body">
             <div class="chart-wrap chart-wrap-wilaya"><canvas id="wilayaChart"></canvas></div>
         </div>
     </details>
@@ -427,7 +443,21 @@
                     </div>
                 </div>
                 <select id="vendorFilter" title="Filter by vendor" aria-label="Filter by vendor"><option value="">All Vendors</option></select>
-                <select id="freqFilter" title="Filter by frequency" aria-label="Filter by frequency"><option value="">All Frequencies</option></select>
+                <div class="custom-multiselect" id="freqMultiselect">
+                    <button type="button" class="multiselect-btn" id="freqDropdownBtn" aria-haspopup="true" aria-expanded="false" title="Filter by Frequency">
+                        <span class="multiselect-label" id="freqDropdownLabel">All Frequencies</span>
+                        <i class="fas fa-chevron-down multiselect-chevron"></i>
+                    </button>
+                    <div class="multiselect-dropdown hidden" id="freqDropdownMenu">
+                        <div class="multiselect-header">
+                            <div class="multiselect-actions">
+                                <button type="button" class="multiselect-action-btn" id="freqSelectAllBtn">Select All</button>
+                                <button type="button" class="multiselect-action-btn" id="freqClearAllBtn">Clear</button>
+                            </div>
+                        </div>
+                        <div class="multiselect-options" id="freqOptionsList"></div>
+                    </div>
+                </div>
                 <select id="typeFilter" title="Filter by link type" aria-label="Filter by link type">
                     <option value="">All Types</option>
                     <option value="PLA">PLA</option>
@@ -508,8 +538,8 @@
 </div>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
-<script src="{{ url_for('static', filename='js/app.js', v=43) }}"></script>
+<script src="{{ url_for('static', filename='js/app.js', v=45) }}"></script>
 <script src="{{ url_for('static', filename='js/backhaul_data.js', v=1) }}"></script>
-<script src="{{ url_for('static', filename='js/backhaul.js', v=6) }}"></script>
+<script src="{{ url_for('static', filename='js/backhaul.js', v=8) }}"></script>
 </body>
 </html>
