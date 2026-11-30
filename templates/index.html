@@ -206,6 +206,7 @@
                         <span>Set distance and traffic first. Add the opposite site to check its loaded frequencies and channel spacing against the OTA candidates.</span>
                     </div>
                     <label class="backhaul-field"><span>Design scenario</span><select id="backhaulScenario"><option value="new">New site/link — new antennas and equipment</option><option value="swap">Hardware upgrade — keep the same antennas</option><option value="link-upgrade">Hardware upgrade — new link / antenna work</option></select></label>
+                    <label class="backhaul-field"><span>Design mode</span><select id="backhaulDesignMode"><option value="conventional">Common-band microwave</option><option value="eband">E-band member only · not a standalone recommendation</option><option value="sdb">SDB · common band + E-band</option></select></label>
                     <label class="backhaul-field"><span>Existing link <small>for hardware upgrades</small></span><select id="backhaulExistingLink"><option value="">Select a loaded link</option></select></label>
                     <label class="backhaul-field backhaul-ac-field"><span>Site A</span><input id="backhaulSiteA" placeholder="Enter or select a site" autocomplete="off"><div class="backhaul-ac-list hidden" id="backhaulSiteAList" role="listbox"></div></label>
                     <label class="backhaul-field"><span>Path role</span><select id="backhaulSiteRole"><option value="terminal">Terminal / end site</option><option value="aggregation">Aggregation / non-terminal</option></select></label>
@@ -224,6 +225,45 @@
                     <label class="backhaul-field hidden" id="backhaulExistingDishField"><span>Existing antenna diameter (m)</span><select id="backhaulExistingDish"><option value="">Select current dish size</option></select></label>
                 </div>
                 <div class="backhaul-inline-note" id="backhaulEquipmentNote"></div>
+                <section class="backhaul-sdb-panel hidden" id="backhaulSdbPanel" aria-live="polite">
+                    <div class="backhaul-sdb-heading"><div><p class="eyebrow">DUAL-MEMBER LINK</p><h4>Super Dual Band (SDB)</h4></div><span>Common band + E-band</span></div>
+                    <p class="backhaul-sdb-intro">Use E-band as an additional capacity member, not as the only backhaul path. The common-band member provides the fallback when E-band is degraded or unavailable. Verify both member links, allocations, equipment and Pathloss budgets.</p>
+                    <div class="backhaul-sdb-fields">
+                    <div class="backhaul-sdb-group"><h5>Member endpoints and equipment</h5><div class="backhaul-sdb-group-fields">
+                    <label class="backhaul-field"><span>Common-band radio at Site A</span><select id="backhaulSdbCommonA"><option value="">Select equipment</option></select></label>
+                    <label class="backhaul-field"><span>Common-band radio at Site B</span><select id="backhaulSdbCommonB"><option value="">Select equipment</option></select></label>
+                    <label class="backhaul-field"><span>E-band member Site A</span><input id="backhaulSdbEbandSiteA" placeholder="Must match Site A above"></label>
+                    <label class="backhaul-field"><span>E-band member Site B</span><input id="backhaulSdbEbandSiteB" placeholder="Must match Site B above"></label>
+                    <label class="backhaul-field"><span>E-band component at Site A <small>inventory role may be unknown</small></span><select id="backhaulSdbEbandA"><option value="">Select inventory identifier</option></select></label>
+                    <label class="backhaul-field"><span>E-band component at Site B <small>inventory role may be unknown</small></span><select id="backhaulSdbEbandB"><option value="">Select inventory identifier</option></select></label>
+                    </div></div>
+                    <div class="backhaul-sdb-group"><h5>E-band channel and allocation</h5><div class="backhaul-sdb-group-fields">
+                    <label class="backhaul-field"><span>E-band OTA channel spacing (MHz)</span><select id="backhaulSdbCs"><option value="">Select E-band spacing</option></select></label>
+                    <label class="backhaul-field"><span>E-band duplex channel from OTA raster</span><select id="backhaulSdbChannel"><option value="">Select E-band channel</option></select></label>
+                    <label class="backhaul-field"><span>Member master endpoint</span><select id="backhaulSdbMaster"><option value="A">Site A</option><option value="B">Site B</option></select></label>
+                    <label class="backhaul-field backhaul-check"><input id="backhaulSdbAllocationConfirmed" type="checkbox"><span>Operator confirmed the E-band allocation for this route</span></label>
+                    </div></div>
+                    <div class="backhaul-sdb-group"><h5>Member capacities (approved source required)</h5><div class="backhaul-sdb-group-fields">
+                    <label class="backhaul-field"><span>Common-band verified net capacity (Mbit/s)</span><input id="backhaulSdbCommonCapacity" type="number" min="0" step="1"></label>
+                    <label class="backhaul-field"><span>Common-band capacity source</span><input id="backhaulSdbCommonCapacitySource" placeholder="Vendor table / Pathloss result and version"></label>
+                    <label class="backhaul-field backhaul-check"><input id="backhaulSdbCommonCapacityVerified" type="checkbox"><span>Common-band value verified from approved source</span></label>
+                    <label class="backhaul-field"><span>E-band verified net capacity (Mbit/s)</span><input id="backhaulSdbEbandCapacity" type="number" min="0" step="1"></label>
+                    <label class="backhaul-field"><span>E-band capacity source</span><input id="backhaulSdbEbandCapacitySource" placeholder="Vendor table / Pathloss result and version"></label>
+                    <label class="backhaul-field backhaul-check"><input id="backhaulSdbEbandCapacityVerified" type="checkbox"><span>E-band value verified from approved source</span></label>
+                    </div></div>
+                    <div class="backhaul-sdb-group"><h5>Platform, aggregation and service fallback</h5><div class="backhaul-sdb-group-fields">
+                    <label class="backhaul-field"><span>Verified SDB system throughput limit (Mbit/s)</span><input id="backhaulSdbSystemLimit" type="number" min="0" step="1"></label>
+                    <label class="backhaul-field"><span>System limit source</span><input id="backhaulSdbSystemLimitSource" placeholder="Exact platform / software documentation version"></label>
+                    <label class="backhaul-field backhaul-check"><input id="backhaulSdbSystemLimitVerified" type="checkbox"><span>System limit verified for exact platform/software</span></label>
+                    <label class="backhaul-field backhaul-check"><input id="backhaulSdbPlatformVerified" type="checkbox"><span>Exact platform/SDB combination verified against vendor release</span></label>
+                    <label class="backhaul-field backhaul-check"><input id="backhaulSdbAggregationVerified" type="checkbox"><span>Aggregation group, endpoints and master/slave roles verified</span></label>
+                    <label class="backhaul-field backhaul-check"><input id="backhaulSdbQosVerified" type="checkbox"><span>QoS and E-band degradation scheduling verified</span></label>
+                    <label class="backhaul-field backhaul-check"><input id="backhaulSdbRouteConfirmed" type="checkbox"><span>Both members confirmed on the same physical route</span></label>
+                    <label class="backhaul-field backhaul-check"><input id="backhaulSdbSharedAntenna" type="checkbox"><span>Propose shared dual-band antenna (requires exact model verification)</span></label>
+                    </div></div></div>
+                    <div id="backhaulSdbSummary" class="backhaul-sdb-summary"></div>
+                </section>
+                <div id="backhaulEbandOnlyNotice" class="backhaul-alert backhaul-eband-only-notice hidden"><i class="fas fa-triangle-exclamation"></i><span>E-band has availability and weather-related stability risks. Do not use it as the only backhaul link. Pair it with a common-band member using SDB. <button type="button" class="btn btn-outline" id="backhaulSwitchToSdb">Plan common band + E-band in SDB</button></span></div>
                 <div class="backhaul-antenna-recommendation" id="backhaulAntennaRecommendation" aria-live="polite"><i class="fas fa-satellite-dish"></i><span>Select a frequency band and hop distance for the MW reference antenna guidance.</span></div>
                 <div class="backhaul-alerts" id="backhaulDesignAlerts" aria-live="polite"></div>
             </section>
@@ -257,7 +297,7 @@
             </div>
             <div class="backhaul-fields">
                 <label class="backhaul-field"><span>Vendor</span><select id="backhaulHwVendor"><option value="Huawei">Huawei</option><option value="Nokia">Nokia</option></select></label>
-                <label class="backhaul-field"><span>Radio / ODU</span><select id="backhaulHwEquipment"></select></label>
+                <label class="backhaul-field"><span>Proposed radio / ODU <small>applied to both endpoints by this planner</small></span><select id="backhaulHwEquipment"></select></label>
                 <label class="backhaul-field" id="backhaulHwBoardField"><span>Huawei board</span><select id="backhaulHwBoard"></select></label>
                 <label class="backhaul-field hidden" id="backhaulHwNokiaModeField"><span>Nokia operating mode <small>MPT-HQAM only</small></span><select id="backhaulHwNokiaMode"><option value="">Select operating mode</option></select></label>
                 <label class="backhaul-field hidden" id="backhaulHwEbandField"><span>E-band ODU</span><select id="backhaulHwEband"></select></label>
@@ -297,6 +337,8 @@
                 <label class="backhaul-field"><span>Channel spacing (MHz)</span><select id="backhaulSoftwareCs" disabled><option value="">Select a link</option></select></label>
                 <label class="backhaul-field"><span>Duplex channel</span><select id="backhaulSoftwareChannel" disabled><option value="">Select a channel spacing</option></select></label>
                 <label class="backhaul-field"><span>Modulation</span><select id="backhaulSoftwareMod" disabled><option value="">Select a link</option></select></label>
+                <label class="backhaul-field"><span>Observed busy-hour traffic demand (Mbit/s) <small>measured input; separate from radio capacity</small></span><input id="backhaulSoftwareDemand" type="number" min="0" step="1"></label>
+                <label class="backhaul-field"><span>Traffic measurement source / period</span><input id="backhaulSoftwareDemandSource" placeholder="Report, counter and measurement window"></label>
             </div>
             <div id="backhaulSoftwareOtaLayers" class="backhaul-ota-layers-container"></div>
             <div class="backhaul-alerts" id="backhaulSoftwareAlerts" aria-live="polite"></div>

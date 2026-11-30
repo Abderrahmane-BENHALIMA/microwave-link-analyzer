@@ -1585,6 +1585,24 @@ body {
 .backhaul-distance-recommendations > strong i { margin-right: 5px; color: var(--accent); }
 .backhaul-distance-recommendations.backhaul-recommendations-pending { border-left-color: #2563eb; }
 .backhaul-distance-recommendations.backhaul-recommendations-warning { border-left-color: #d97706; }
+.backhaul-sdb-panel { grid-column: 1 / -1; margin-top: 10px; padding: 16px; border: 1px solid var(--border); border-left: 4px solid #2563eb; border-radius: 10px; background: var(--surface2); }
+.backhaul-sdb-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.backhaul-sdb-heading .eyebrow { margin: 0 0 3px; }
+.backhaul-sdb-heading h4 { margin: 0; color: var(--text); font-size: 15px; }
+.backhaul-sdb-heading > span { padding: 5px 9px; border-radius: 99px; background: var(--accent-bg); color: var(--text); font-size: 10px; font-weight: 700; }
+.backhaul-sdb-intro { margin: 10px 0 14px; color: var(--text2); font-size: 11px; line-height: 1.55; }
+.backhaul-sdb-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.backhaul-sdb-group { min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.backhaul-sdb-group h5 { margin: 0 0 10px; color: var(--text); font-size: 11px; }
+.backhaul-sdb-group-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.backhaul-sdb-summary { grid-column: 1 / -1; margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text2); font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
+.backhaul-sdb-summary p { margin: 0 0 8px; }
+.backhaul-sdb-summary p:last-child { margin-bottom: 0; }
+.backhaul-sdb-summary ul { margin: 8px 0 0; padding-left: 18px; }
+.backhaul-sdb-summary li + li { margin-top: 5px; }
+.backhaul-eband-only-notice { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 9px; margin-top: 9px; padding: 11px 12px; border: 1px solid #e6b84a; border-radius: 8px; background: rgba(230, 184, 74, .1); color: var(--text); font-size: 11px; line-height: 1.5; }
+.backhaul-eband-only-notice button { margin: 6px 0 0; }
+@media (max-width: 700px) { .backhaul-sdb-fields, .backhaul-sdb-group-fields { grid-template-columns: minmax(0, 1fr); } }
 .backhaul-recommendation-list { display: grid; gap: 8px; }
 .backhaul-recommendation-row { display: grid; gap: 5px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text2); }
 .backhaul-recommendation-row.recommended { border-color: rgba(21, 128, 61, .55); box-shadow: inset 0 0 0 1px rgba(21, 128, 61, .12); }
