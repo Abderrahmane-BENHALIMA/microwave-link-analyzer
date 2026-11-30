@@ -280,6 +280,8 @@
         const ctx = designCapacityContext();
         const rows = frequencyPlan.flatMap(band => {
             const frequency = bandFrequency(band);
+            // E-band is an SDB member, never a standalone distance recommendation.
+            if (frequency == null || frequency >= 70) return [];
             const antennaSizes = antennaReference[frequency] || [];
             const dish = antennaSizes.find(size => distance <= size.maxKm);
             if (!dish) return [];
@@ -287,8 +289,9 @@
             const pick = pickChannelSpacing(band, ctx, requiredCapacity, traffic);
             if (pick.cs == null) return [];
             const channels = band.rows[pick.cs.toFixed(1)] || [];
-            const clearChannels = channels.filter(channel => !recommendationChannelConflict(channel));
-            const preferredChannel = clearChannels[0] || channels[0];
+            const coordinationKnown = Boolean($backhaul('backhaulSiteA').value.trim() && $backhaul('backhaulSiteB').value.trim());
+            const clearChannels = coordinationKnown ? channels.filter(channel => !recommendationChannelConflict(channel)) : [];
+            const preferredChannel = clearChannels[0] || null;
             let status = null;
             if (ENG && ctx.model) {
                 status = ENG.checkConfiguration({
@@ -305,6 +308,7 @@
                 cs: pick.cs,
                 channels,
                 clearChannels,
+                coordinationKnown,
                 preferredChannel,
                 equipment: mwEquipmentByBand[frequency],
                 est: pick.est,
@@ -313,16 +317,15 @@
                 status,
             }];
         });
-        // Rank: capacity fit first, then frequency preference by distance
-        // (shorter hops -> higher band recommended; longer hops -> lower band
-        // for reach), then smallest covering dish. Higher frequency is NOT
-        // assumed better for long paths. 15 km is a planning heuristic.
-        const shortHaul = distance < 15;
+        // Distance is a reach check only; it does not inherently favor higher bands.
         rows.sort((a, b) => {
+            const ac = a.clearChannels.length ? 0 : 1;
+            const bc = b.clearChannels.length ? 0 : 1;
+            const ar = a.status === 'RED' ? 2 : a.status === 'GREEN' ? 0 : 1;
+            const br = b.status === 'RED' ? 2 : b.status === 'GREEN' ? 0 : 1;
             const am = a.meets === false ? 1 : 0;
             const bm = b.meets === false ? 1 : 0;
-            const freqPref = shortHaul ? (b.frequency - a.frequency) : (a.frequency - b.frequency);
-            return am - bm || freqPref || a.dish.size - b.dish.size;
+            return ac - bc || ar - br || am - bm || a.dish.size - b.dish.size || a.frequency - b.frequency;
         });
         return { distance, traffic, rows, requiredCapacity, ctx };
     }
@@ -380,9 +383,10 @@
                 : '';
             const estValue = row.est?.aggregateTheoretical ?? row.est?.perCarrierTheoretical;
             const meetsText = row.meets === true ? ' <span class="backhaul-fit backhaul-fit-ok">✓ meets</span>' : row.meets === false ? ' <span class="backhaul-fit backhaul-fit-bad">✗ below</span>' : '';
+            const hardIncompatible = row.status === 'RED';
             return `<details class="backhaul-rec${index === 0 ? ' recommended' : ''}"${index === 0 ? ' open' : ''}>
                 <summary>
-                    <span class="backhaul-rec-rank">${index === 0 ? 'Best fit' : `Alt ${index + 1}`}</span>
+                    <span class="backhaul-rec-rank">${index === 0 ? 'Top preliminary candidate' : `Candidate ${index + 1}`}</span>
                     <strong>${backhaulFreqChip(row.band.name)}</strong>
                     <span class="backhaul-rec-meta">${row.dish.size.toFixed(1)} m · CS ${row.cs} MHz${estValue != null ? ` · ~${estValue} Mbit/s${meetsText}` : ''}</span>
                     ${statusBadge(row.status)}
@@ -391,12 +395,12 @@
                 <div class="backhaul-rec-body">
                     <div><b>Traffic / CS:</b> ${backhaulEscape(traffic.description)} · ${row.cs} MHz
                         <small>${backhaulEscape(csBasis(row))}${backhaulEscape(capacityText(row))}</small></div>
-                    <div><b>OTA frequency candidates:</b> ${backhaulEscape(channelText || 'No channel listed')}</div>
+                    <div><b>OTA frequency candidates:</b> ${backhaulEscape(channelText || 'No channel listed')}${!row.coordinationKnown ? ' · enter both endpoints before a channel can be recommended' : row.clearChannels.length === 0 ? ' · no conflict-free pair found in loaded inventory' : ''}</div>
                     <div><b>Equipment to verify:</b> ${backhaulEscape(equipmentText)}</div>
-                    <button type="button" class="btn btn-outline backhaul-recommendation-apply" data-backhaul-apply
+                    ${row.preferredChannel && !hardIncompatible ? `<button type="button" class="btn btn-outline backhaul-recommendation-apply" data-backhaul-apply
                         data-band="${backhaulEscape(row.band.name)}" data-cs="${row.cs}"
                         data-low="${row.preferredChannel.low}" data-high="${row.preferredChannel.high}"
-                        data-equipment="${backhaulEscape(radioValue)}">Use this recommendation</button>
+                        data-equipment="${backhaulEscape(radioValue)}">Set candidate for review</button>` : `<span class="backhaul-alert">${hardIncompatible ? 'Equipment rules reject this band/configuration; it cannot be applied.' : 'No channel selected: enter both endpoints and resolve frequency conflicts.'}</span>`}
                 </div>
             </details>`;
         }).join('');
@@ -408,7 +412,7 @@
                 : 'Enter the opposite site to check its loaded frequencies and CS against the OTA candidates.';
         output.className = 'backhaul-distance-recommendations';
         output.innerHTML = `<strong><i class="fas fa-wand-magic-sparkles"></i> Preliminary recommendation for ${backhaulEscape(distance)} km</strong>
-            <span>Ranked by capacity fit, then frequency preference (${distance < 15 ? 'short hop → higher band preferred' : 'long hop → lower band for reach'}), then smallest covering dish.${backhaulEscape(capacityNote)} Expand a row for details. Status badges reflect equipment/frequency-plan compatibility only - not RF performance.</span>
+            <span>Common-band candidates only, ordered by coordination, known equipment rules, estimated capacity fit and reference antenna size. Distance is a reach check, not a rule that prefers higher frequencies. E-band is not proposed as a standalone link; assess it as the second member of SDB with a common-band fallback when additional capacity is needed.${backhaulEscape(capacityNote)} Expand a candidate for details.</span>
             <div class="backhaul-recommendation-list">${recommendationRows}</div>
             <small class="backhaul-recommendation-caveat">${backhaulEscape(endpointNote)} Dish limits and traffic tiers are preliminary MW references; CS does not certify throughput. Confirm link budget, rain fade, availability, radio/board/ODU compatibility, licenses, and channel coordination in Pathloss.</small>`;
     }
@@ -533,9 +537,8 @@
         }
         const oldCs = csSelect.value;
         setOptions(csSelect, band.cs.map(cs => ({ value: String(cs), label: String(cs) })), 'Select channel spacing', oldCs);
-        if (!csSelect.value && band.cs.length) csSelect.value = String(band.cs[0]);
-        const spacing = Number(csSelect.value || band.cs[0]);
-        const channels = band.rows[spacing.toFixed(1)] || [];
+        const spacing = csSelect.value === '' ? null : Number(csSelect.value);
+        const channels = spacing == null ? [] : (band.rows[spacing.toFixed(1)] || []);
         setOptions(channelSelect, channels.map((channel, index) => ({
             value: String(index),
             label: `${channel.low} / ${channel.high} MHz · ${channel.cs} MHz CS`,
@@ -668,6 +671,7 @@
         const siteB = $backhaul('backhaulSiteB').value;
         const existing = selectedDesignLink();
         const output = $backhaul('backhaulDesignSummary');
+        renderSdbPlan();
 
         if (siteRole === 'aggregation') {
             alerts.push('This is a non-terminal/aggregation site: check traffic and remaining capacity across the complete path and every upstream hop, not only this link.');
@@ -709,8 +713,10 @@
         const recommendations = [];
         if (capacity > 1000) {
             recommendations.push('Compare a wider available channel spacing and/or carrier aggregation on a second frequency.');
-            recommendations.push('For short, suitable paths, assess an 80 GHz E-band design; include rain-fade/availability analysis.');
-            recommendations.push('Where applicable, assess SDB with E-band as an alternative design, subject to the radio architecture and link budget.');
+            recommendations.push('If the common-band link cannot meet capacity, assess SDB: retain a suitable common-band link and add E-band as the capacity member. Do not design E-band as the sole backhaul link.');
+        }
+        if ($backhaul('backhaulDesignMode').value === 'eband' || (bandFrequency(selectedBand()) >= 70 && $backhaul('backhaulDesignMode').value !== 'sdb')) {
+            recommendations.unshift('E-band-only operation is not recommended. Switch to SDB and pair E-band with a common-band link for fallback and service continuity.');
         }
         if (capacity > 2000) {
             recommendations.push('A single-carrier estimate is insufficient; model CA or another engineered capacity solution.');
@@ -743,6 +749,85 @@
         renderDesignReport();
     }
 
+    function renderSdbPlan() {
+        const panel = $backhaul('backhaulSdbPanel');
+        if (!panel || !ENG?.evaluateSdb) return;
+        const mode = $backhaul('backhaulDesignMode').value;
+        const band = selectedBand();
+        const ebandOnlyNotice = $backhaul('backhaulEbandOnlyNotice');
+        ebandOnlyNotice?.classList.toggle('hidden', !(mode === 'eband' || (band && bandFrequency(band) >= 70 && mode !== 'sdb')));
+        panel.classList.toggle('hidden', mode !== 'sdb');
+        if (mode !== 'sdb') return;
+        const eband = frequencyPlan.find(item => /eband|80\s*ghz/i.test(item.name));
+        const csSelect = $backhaul('backhaulSdbCs');
+        const channelSelect = $backhaul('backhaulSdbChannel');
+        const previousCs = csSelect.value;
+        setOptions(csSelect, (eband?.cs || []).map(cs => ({ value: String(cs), label: String(cs) })), 'Select E-band spacing', previousCs);
+        const chosenCs = csSelect.value || '';
+        const rows = chosenCs ? (eband?.rows?.[Number(chosenCs).toFixed(1)] || []) : [];
+        const previousChannel = channelSelect.value;
+        setOptions(channelSelect, rows.map((channel, index) => ({
+            value: String(index), label: `${channel.low} / ${channel.high} MHz · ${channel.cs} MHz CS`,
+        })), 'Select E-band channel', previousChannel);
+        channelSelect.dataset.channels = JSON.stringify(rows);
+        const ebandChannel = channelSelect.value === '' ? null : rows[Number(channelSelect.value)];
+        const commonEquipmentA = $backhaul('backhaulSdbCommonA').value;
+        const commonEquipmentB = $backhaul('backhaulSdbCommonB').value;
+        const ebandEquipmentA = $backhaul('backhaulSdbEbandA').value;
+        const ebandEquipmentB = $backhaul('backhaulSdbEbandB').value;
+        const commonCapacity = $backhaul('backhaulSdbCommonCapacity').value;
+        const ebandCapacity = $backhaul('backhaulSdbEbandCapacity').value;
+        const systemLimit = $backhaul('backhaulSdbSystemLimit').value;
+        const result = ENG.evaluateSdb({
+            vendor: $backhaul('backhaulVendor').value,
+            commonBand: band && !/eband|80\s*ghz/i.test(band.name) ? band.name : '',
+            siteA: $backhaul('backhaulSiteA').value,
+            siteB: $backhaul('backhaulSiteB').value,
+            ebandSiteA: $backhaul('backhaulSdbEbandSiteA').value,
+            ebandSiteB: $backhaul('backhaulSdbEbandSiteB').value,
+            commonEndpointA: commonEquipmentA,
+            commonEndpointB: commonEquipmentB,
+            ebandEndpointA: ebandEquipmentA,
+            ebandEndpointB: ebandEquipmentB,
+            commonChannelSelected: Boolean(getSelectedChannel() && band && !/eband|80\s*ghz/i.test(band.name)),
+            ebandChannelSelected: Boolean(ebandChannel),
+            commonCapacityMbps: commonCapacity,
+            commonCapacitySource: $backhaul('backhaulSdbCommonCapacitySource').value,
+            commonCapacityVerified: $backhaul('backhaulSdbCommonCapacityVerified').checked,
+            ebandCapacityMbps: ebandCapacity,
+            ebandCapacitySource: $backhaul('backhaulSdbEbandCapacitySource').value,
+            ebandCapacityVerified: $backhaul('backhaulSdbEbandCapacityVerified').checked,
+            systemLimitMbps: systemLimit,
+            systemLimitSource: $backhaul('backhaulSdbSystemLimitSource').value,
+            systemLimitVerified: $backhaul('backhaulSdbSystemLimitVerified').checked,
+            ebandAllocationAvailable: Boolean(eband?.cs?.length && eband?.rows),
+            allocationConfirmed: $backhaul('backhaulSdbAllocationConfirmed').checked,
+            sdbPlatformVerified: $backhaul('backhaulSdbPlatformVerified').checked,
+            aggregationVerified: $backhaul('backhaulSdbAggregationVerified').checked,
+            qosVerified: $backhaul('backhaulSdbQosVerified').checked,
+            commonFallbackRequiredMbps: Number($backhaul('backhaulCapacity').value),
+            samePhysicalRoute: $backhaul('backhaulSdbRouteConfirmed').checked,
+            masterEndpoint: $backhaul('backhaulSdbMaster').value,
+            sharedAntenna: $backhaul('backhaulSdbSharedAntenna').checked,
+            sharedAntennaVerified: false,
+        });
+        panel.dataset.evaluation = JSON.stringify(result);
+        const checkNames = {
+            SDB_VENDOR: 'Vendor architecture', SDB_ENDPOINTS: 'Common member endpoints',
+            SDB_MEMBER_ENDPOINTS: 'E-band member endpoints',
+            SDB_ENDPOINT_EQUIPMENT: 'Endpoint equipment compatibility', SDB_MEMBER_CHANNELS: 'Member duplex channels',
+            SDB_COMMON_BAND: 'Common-band member', SDB_EBAND_ALLOCATION: 'E-band channel inventory',
+            SDB_EBAND_MEMBER: 'E-band member engineering', SDB_PLATFORM: 'SDB platform compatibility',
+            SDB_AGGREGATION: 'Aggregation and master/slave', SDB_QOS: 'QoS and scheduling',
+            SDB_ROUTE: 'Physical route', SDB_ANTENNA: 'Shared antenna',
+            SDB_CAPACITY: 'Aggregate capacity', SDB_FALLBACK: 'Common-band fallback',
+        };
+        const equipmentText = `Common ${commonEquipmentA || 'A?'} / ${commonEquipmentB || 'B?'} · E-band ${ebandEquipmentA || 'A?'} / ${ebandEquipmentB || 'B?'}; exact product roles/capabilities remain REQUIRES_VERIFICATION.`;
+        const cap = result.capacity;
+        const capacityText = cap.combinedMbps == null ? `Verified member sum: ${cap.memberSumMbps ?? 'unavailable'} Mbit/s · usable aggregate: unavailable until platform, aggregation, QoS and system limit are verified.` : `Conditional aggregate ceiling: ${cap.combinedMbps} Mbit/s · E-band unavailable: ${cap.ebandDegradedMbps ?? 'service behavior unverified'} Mbit/s · common-band fallback vs target ${Number($backhaul('backhaulCapacity').value) || 'unset'} Mbit/s.`;
+        panel.querySelector('#backhaulSdbSummary').innerHTML = `<p><strong>${backhaulEscape(result.status.replaceAll('_', ' '))}</strong> · ${backhaulEscape(equipmentText)} · E-band OTA pair: ${ebandChannel ? `${ebandChannel.low} / ${ebandChannel.high} MHz, ${ebandChannel.cs} MHz CS` : 'not selected'}; an OTA raster row does not itself grant a site allocation.</p><p>${backhaulEscape(capacityText)}</p><ul>${result.checks.map(check => `<li><strong>${backhaulEscape(checkNames[check.code] || check.code)}:</strong> ${backhaulEscape(check.detail)}</li>`).join('')}</ul>`;
+    }
+
     const STATUS_LABELS = {
         GREEN: 'Preliminary compatibility confirmed',
         AMBER: 'Conditional recommendation',
@@ -760,7 +845,9 @@
         if (!check) return 'No engineering check available.';
         const issues = (check.checks || []).filter(item => item.result !== 'pass');
         if (!issues.length) return 'Configuration consistent with the available equipment data.';
-        return issues.slice(0, 3).map(item => `${item.label}: ${item.detail}`).join(' ');
+        const priority = issues.filter(item => !['Software release', 'Feature licenses', 'Pathloss RF validation'].includes(item.label));
+        return [...priority, ...issues.filter(item => !priority.includes(item))].slice(0, 3)
+            .map(item => `${item.label}: ${item.detail}`).join(' ');
     }
 
     function matchEquipmentName(vendor, candidates) {
@@ -848,7 +935,9 @@
                 peerModel: ctx.vendor === 'Nokia' && ctx.model ? ctx.model : null, peerMode: ctx.mode,
             });
         }
-        const status = check?.status || 'GREY';
+        const designMode = $backhaul('backhaulDesignMode').value;
+        const sdbMode = designMode === 'sdb';
+        const status = designMode !== 'conventional' ? 'GREY' : (check?.status || 'GREY');
         statusEl.innerHTML = `<span class="backhaul-status backhaul-status-${status.toLowerCase()}">${backhaulEscape(STATUS_LABELS[status] || status)}</span><span class="backhaul-status-note">Preliminary decision support only — all RF validation is performed in Pathloss.</span>`;
 
         const est = check?.capacity || (ENG ? ENG.estimateCapacity({
@@ -902,6 +991,13 @@
         const checksBlock = check ? `<div class="backhaul-report-block"><h4>Compatibility checks</h4>
             ${check.checks.map(item => `<div class="backhaul-report-check ${item.result}"><i class="fas ${item.result === 'pass' ? 'fa-check' : item.result === 'fail' ? 'fa-xmark' : 'fa-triangle-exclamation'}"></i><div><strong>${backhaulEscape(item.label)}</strong><p>${backhaulEscape(item.detail)}</p></div></div>`).join('')}
         </div>` : '';
+        const sdbChannels = JSON.parse($backhaul('backhaulSdbChannel').dataset.channels || '[]');
+        const sdbChannelIndex = $backhaul('backhaulSdbChannel').value;
+        const sdbChannel = sdbChannelIndex === '' ? null : sdbChannels[Number(sdbChannelIndex)];
+        const sdbEvaluation = sdbMode ? JSON.parse($backhaul('backhaulSdbPanel').dataset.evaluation || '{}') : null;
+        const sdbCap = sdbEvaluation?.capacity || {};
+        const sdbBlock = sdbMode ? `<div class="backhaul-report-block"><h4>Super Dual Band member evaluation · ${backhaulEscape(sdbEvaluation?.status || 'SDB_COMPATIBILITY_UNKNOWN')}</h4><p>Common member: ${backhaulEscape(band?.name || 'no common band selected')} · OTA duplex ${channel ? `${channel.low} / ${channel.high} MHz` : 'not selected'} · endpoint equipment ${backhaulEscape($backhaul('backhaulSdbCommonA').value || 'unknown')} / ${backhaulEscape($backhaul('backhaulSdbCommonB').value || 'unknown')}.</p><p>E-band member: ${backhaulEscape($backhaul('backhaulSdbEbandA').value || 'unknown')} / ${backhaulEscape($backhaul('backhaulSdbEbandB').value || 'unknown')} · ${sdbChannel ? `${sdbChannel.low} / ${sdbChannel.high} MHz, ${sdbChannel.cs} MHz CS` : 'OTA channel not selected'} · allocation ${$backhaul('backhaulSdbAllocationConfirmed').checked ? 'operator-confirmed' : 'REQUIRES_VERIFICATION'}.</p><p>Verified member sum: ${sdbCap.memberSumMbps ?? 'unavailable'} Mbit/s · usable aggregate: ${sdbCap.combinedMbps ?? 'unavailable'} Mbit/s · E-band unavailable service capacity: ${sdbCap.ebandDegradedMbps ?? 'REQUIRES_VERIFICATION'} Mbit/s · common fallback requirement: ${capacityTarget || 'not set'} Mbit/s.</p><p>Master endpoint: Site ${backhaulEscape($backhaul('backhaulSdbMaster').value)}. Aggregation, QoS/degradation, system limit, exact endpoint compatibility, physical installation and antenna combinations require documented verification. A user check is not manufacturer proof.</p></div>` : '';
+        const ebandBlock = designMode === 'eband' ? `<div class="backhaul-report-block"><h4>E-band member · conditional planning</h4><p>OTA raster selection: ${backhaulEscape(band?.name || 'not selected')} · ${channel ? `${channel.low} / ${channel.high} MHz, ${channel.cs} MHz CS` : 'duplex channel not selected'}.</p><p>Equipment ${backhaulEscape(ctx.model || 'not selected')} · channel allocation, exact variant capability, antenna, weather/availability link budget and net throughput require verification. No verified capacity is claimed.</p></div>` : '';
 
         const warnings = [];
         if (check) {
@@ -937,6 +1033,8 @@
             </div>
             ${currentBlock}
             ${proposedBlock}
+            ${sdbBlock}
+            ${ebandBlock}
             ${capacityBlock}
             <div class="backhaul-report-col"><h4>Frequency coordination</h4>
                 <div class="backhaul-coord backhaul-coord-${coordClass}">${backhaulEscape(coordResult)}</div>
@@ -1199,211 +1297,54 @@
         return { src, sink, min };
     }
 
-    function getLinkCapacity(link) {
-        if (!link) return null;
-        const level = numericValue(link.level);
-        if (level !== null) return level;
-        const levelRaw = numericValue(link.levelRaw);
-        if (levelRaw !== null) return levelRaw;
-        return numericValue(link.radioCapacity);
-    }
-
-    function getAttachedLinksCapacity(link) {
-        if (!link) return { total: 0, count: 0, links: [] };
-        const endpoints = [link.srcNE, link.sinkNE].filter(Boolean).map(site => String(site).trim().toLowerCase());
-        if (!endpoints.length) return { total: 0, count: 0, links: [] };
-        
-        const attached = backhaulLinks().filter(candidate => 
-            candidate !== link && [candidate.srcNE, candidate.sinkNE].some(endpoint => 
-                endpoints.includes(String(endpoint || '').trim().toLowerCase())));
-        
-        const total = attached.reduce((sum, candidate) => {
-            const cap = getLinkCapacity(candidate);
-            return sum + (cap !== null ? cap : 0);
-        }, 0);
-        
-        return { total, count: attached.length, links: attached };
-    }
-
     function getCapacityRecommendation(link, selectedCs, selectedMod, channel) {
-        const currentCapacity = getLinkCapacity(link);
-        const attached = getAttachedLinksCapacity(link);
-        
-        if (currentCapacity === null && attached.total === 0) return null;
-        
+        const demand = numericValue($backhaul('backhaulSoftwareDemand')?.value);
+        const source = $backhaul('backhaulSoftwareDemandSource')?.value.trim();
         const recommendations = [];
-        const totalDemand = (currentCapacity || 0) + attached.total;
-        
-        // Estimate new capacity based on CS and modulation
-        let newCapacity = null;
-        if (ENG && selectedCs && selectedMod) {
-            const est = ENG.estimateCapacity({
-                csMHz: numericValue(selectedCs),
-                modulation: selectedMod,
-                config: $backhaul('backhaulSoftwareMod')?.value || '',
-                odu: null,
-            });
-            newCapacity = est?.aggregateTheoretical ?? est?.perCarrierTheoretical ?? null;
-        }
-        
-        if (newCapacity !== null && totalDemand > 0) {
-            const utilization = (totalDemand / newCapacity) * 100;
-            if (utilization > 90) {
-                recommendations.push({
-                    type: 'capacity',
-                    priority: 'high',
-                    message: `Estimated capacity (${newCapacity.toFixed(0)} Mbit/s) may be insufficient for total demand (${totalDemand.toFixed(0)} Mbit/s across ${attached.count + 1} links). Consider hardware upgrade.`,
-                    feasible: false
-                });
-            } else if (utilization > 70) {
-                recommendations.push({
-                    type: 'capacity',
-                    priority: 'medium',
-                    message: `Estimated capacity (${newCapacity.toFixed(0)} Mbit/s) provides ${utilization.toFixed(0)}% utilization for total demand. Monitor closely.`,
-                    feasible: true
-                });
+        if (demand === null || demand < 0 || !source) {
+            recommendations.push({ type: 'capacity', priority: 'low', feasible: false,
+                message: 'Enter measured busy-hour traffic demand and its source/period. Radio level/capacity and neighboring links are not treated as traffic demand.' });
+        } else if (ENG && selectedCs && selectedMod) {
+            const model = matchEquipmentName(link.vendor || 'Huawei', [link.srcEquip, link.skEquip]);
+            const odu = link.vendor === 'Huawei' ? ENG.getOdu('Huawei', model) : ENG.getRadio('Nokia', model);
+            const reportedConfig = String(link.protection || link.nokiaConfig || '1+0').toUpperCase();
+            const config = [link.srcXPICPolarization, link.skXPICPolarization].some(Boolean) || /XPIC/.test(reportedConfig)
+                ? 'XPIC' : ['1+1', '2+0', '4+0', 'CA'].find(value => reportedConfig.includes(value)) || '1+0';
+            const estimate = ENG.estimateCapacity({ csMHz: numericValue(selectedCs), modulation: selectedMod,
+                config, odu, vendor: link.vendor, model });
+            if (estimate.planning == null) {
+                recommendations.push({ type: 'capacity', priority: 'low', feasible: false,
+                    message: `Measured demand ${demand} Mbit/s from ${source} is recorded, but the selected modulation/CS has no planning estimate. Use approved vendor capacity data.` });
             } else {
-                recommendations.push({
-                    type: 'capacity',
-                    priority: 'low',
-                    message: `Estimated capacity (${newCapacity.toFixed(0)} Mbit/s) provides adequate headroom for total demand (${totalDemand.toFixed(0)} Mbit/s).`,
-                    feasible: true
-                });
+                const utilization = estimate.planning > 0 ? demand / estimate.planning * 100 : null;
+                recommendations.push({ type: 'capacity', priority: 'medium', feasible: false,
+                    message: `Measured busy-hour demand ${demand} Mbit/s (${source}) is ${utilization?.toFixed(0)}% of the model planning estimate ${estimate.planning} Mbit/s. This comparison is indicative only; planning estimate is not verified net radio capacity.` });
             }
+        } else {
+            recommendations.push({ type: 'capacity', priority: 'low', feasible: false,
+                message: 'Select a proposed CS and modulation before comparing measured demand with the planning estimate.' });
         }
-        
-        // Check if CS upgrade is needed due to frequency overuse or capacity needs
         const currentCs = numericValue(link.otaPlan?.current?.cs) ?? numericValue(link.srcRadio?.bw) ?? numericValue(link.skRadio?.bw);
         const selectedCsNum = numericValue(selectedCs);
         if (selectedCsNum && currentCs && selectedCsNum > currentCs && channel) {
             const conflicts = softwareFrequencyConflicts(link, channel);
-            const hasFrequencyOveruse = conflicts.length > 0;
-            
-            // Check if more capacity is needed
-            const needsMoreCapacity = newCapacity !== null && totalDemand > 0 && (totalDemand / newCapacity) > 0.7;
-            
-            if (!hasFrequencyOveruse && needsMoreCapacity) {
-                recommendations.push({
-                    type: 'frequency',
-                    priority: 'high',
-                    message: `CS upgrade recommended: No frequency overuse detected and more capacity is needed (${totalDemand.toFixed(0)} Mbit/s demand).`,
-                    feasible: true
-                });
-            } else if (hasFrequencyOveruse) {
-                recommendations.push({
-                    type: 'frequency',
-                    priority: 'medium',
-                    message: `Frequency overuse detected: ${conflicts.length} link(s) at the same sites already use the proposed frequencies. Consider alternative frequencies or coordination.`,
-                    feasible: true
-                });
-            }
+            recommendations.push(conflicts.length
+                ? { type: 'cs', priority: 'high', feasible: false,
+                    message: `The proposed OTA pair matches ${conflicts.length} loaded link(s) at the endpoint(s); resolve frequency coordination before recommending this candidate.` }
+                : { type: 'cs', priority: 'medium', feasible: true,
+                    message: `CS ${selectedCsNum} MHz is listed in the OTA upgrade plan and no exact reuse was found in loaded inventory. This is not a capacity or coordination approval.` });
         }
-        
         return recommendations;
     }
 
     function getRslRecommendation(link, selectedMod, selectedCs, channel) {
         const rsl = getLinkRslValues(link);
         if (rsl.min === null) return null;
-        
-        const currentMod = currentSoftwareModulation(link);
-        const currentModOrder = ENG ? ENG.modulationOrder(currentMod) : 0;
-        const selectedModOrder = ENG ? ENG.modulationOrder(selectedMod) : 0;
-        const currentCs = numericValue(link.otaPlan?.current?.cs) ?? numericValue(link.srcRadio?.bw) ?? numericValue(link.skRadio?.bw);
-        const selectedCsNum = numericValue(selectedCs);
-        
-        const recommendations = [];
-        
-        // Modulation upgrade: technically doable if available, but not recommended for bad RSL
-        // Keep as "validate" option - warn but don't block
-        if (selectedModOrder > currentModOrder) {
-            if (rsl.min >= -40) {
-                recommendations.push({
-                    type: 'modulation',
-                    priority: 'high',
-                    message: `RSL is good (${rsl.min.toFixed(1)} dBm). Higher modulation upgrade is feasible and recommended if equipment supports it.`,
-                    feasible: true
-                });
-            } else if (rsl.min >= -50) {
-                recommendations.push({
-                    type: 'modulation',
-                    priority: 'medium',
-                    message: `RSL is moderate (${rsl.min.toFixed(1)} dBm). Higher modulation is technically possible but requires careful link budget verification.`,
-                    feasible: true
-                });
-            } else {
-                recommendations.push({
-                    type: 'modulation',
-                    priority: 'low',
-                    message: `RSL is poor (${rsl.min.toFixed(1)} dBm). Higher modulation is technically possible but NOT recommended. Consider CS upgrade or hardware replacement instead.`,
-                    feasible: true  // Still feasible, just not recommended
-                });
-            }
-        }
-        
-        // CS upgrade: recommend when frequency is NOT overused (to avoid interference)
-        // OR when more capacity is really necessary
-        if (selectedCsNum && currentCs && selectedCsNum > currentCs && channel) {
-            const conflicts = softwareFrequencyConflicts(link, channel);
-            const hasFrequencyOveruse = conflicts.length > 0;
-            
-            // Check if more capacity is needed
-            const currentCapacity = getLinkCapacity(link);
-            const attached = getAttachedLinksCapacity(link);
-            const totalDemand = (currentCapacity || 0) + attached.total;
-            
-            // Estimate new capacity with selected CS and modulation
-            let newCapacity = null;
-            if (ENG && selectedMod) {
-                const est = ENG.estimateCapacity({
-                    csMHz: selectedCsNum,
-                    modulation: selectedMod,
-                    config: $backhaul('backhaulSoftwareMod')?.value || '',
-                    odu: null,
-                });
-                newCapacity = est?.aggregateTheoretical ?? est?.perCarrierTheoretical ?? null;
-            }
-            
-            const needsMoreCapacity = newCapacity !== null && totalDemand > 0 && (totalDemand / newCapacity) > 0.7;
-            
-            if (!hasFrequencyOveruse) {
-                // No frequency overuse - CS upgrade is safe and may help capacity
-                if (needsMoreCapacity) {
-                    recommendations.push({
-                        type: 'cs',
-                        priority: 'high',
-                        message: `CS upgrade from ${currentCs} MHz to ${selectedCsNum} MHz is recommended. No frequency overuse detected and more capacity is needed (${totalDemand.toFixed(0)} Mbit/s demand).`,
-                        feasible: true
-                    });
-                } else {
-                    recommendations.push({
-                        type: 'cs',
-                        priority: 'medium',
-                        message: `CS upgrade from ${currentCs} MHz to ${selectedCsNum} MHz is safe (no frequency overuse) but may not be necessary for current capacity needs.`,
-                        feasible: true
-                    });
-                }
-            } else {
-                // Frequency overuse detected - CS upgrade may help but is not the primary solution
-                if (needsMoreCapacity) {
-                    recommendations.push({
-                        type: 'cs',
-                        priority: 'medium',
-                        message: `CS upgrade from ${currentCs} MHz to ${selectedCsNum} MHz may help with capacity needs, but frequency overuse is detected at ${conflicts.length} link(s). Consider alternative frequencies.`,
-                        feasible: true
-                    });
-                } else {
-                    recommendations.push({
-                        type: 'cs',
-                        priority: 'low',
-                        message: `CS upgrade from ${currentCs} MHz to ${selectedCsNum} MHz is available but frequency overuse is detected. Consider alternative frequencies or coordination.`,
-                        feasible: true
-                    });
-                }
-            }
-        }
-        
-        return recommendations;
+        const currentOrder = ENG ? ENG.modulationOrder(currentSoftwareModulation(link)) : null;
+        const proposedOrder = ENG ? ENG.modulationOrder(selectedMod) : null;
+        if (currentOrder == null || proposedOrder == null || proposedOrder <= currentOrder) return null;
+        return [{ type: 'modulation', priority: 'medium', feasible: false,
+            message: `Measured RSL is ${rsl.min.toFixed(1)} dBm, but receiver sensitivity for ${selectedMod} at the proposed channel width and exact equipment is unavailable. Fade margin and a modulation recommendation cannot be calculated; validate in Pathloss.` }];
     }
 
     function configDetail(label, value) {
@@ -1485,7 +1426,10 @@
             configDetail('Radio hardware', `${link.vendor || 'Unknown'} · ${equipmentText} (unchanged)`),
             `<div class="backhaul-config-row"><span>Band / target duplex</span><strong>${backhaulFreqChip(targetBand)} · ${targetFrequency}</strong></div>`,
             configDetail('Target CS / modulation', `${targetCs} · ${targetMod}`),
-            configDetail('Capacity impact', 'Not recalculated; confirm licensed throughput and end-to-end capacity.'),
+            configDetail('Observed busy-hour demand', $backhaul('backhaulSoftwareDemand').value
+                ? `${$backhaul('backhaulSoftwareDemand').value} Mbit/s · ${$backhaul('backhaulSoftwareDemandSource').value || 'source/period missing'}`
+                : 'not entered; radio level/capacity is not used as traffic demand'),
+            configDetail('Capacity impact', 'Estimated only in the compatibility review; not manufacturer net throughput. Confirm with approved vendor data and Pathloss.'),
         ].join('');
 
         const candidate = softwareCandidates.find(item => String(item.cs) === String(selectedCs));
@@ -1523,6 +1467,9 @@
                 conflicts.length ? 'blocked' : channel ? 'available' : 'pending'),
             compatibilityItem('Hardware / software / capacity', 'The imported data cannot verify board-radio interoperability, feature licenses, software release compatibility or the resulting throughput. Confirm against approved vendor data and the link budget.', 'warning'),
         ];
+        items.push(compatibilityItem('SDB cross-band upgrade', link.vendor === 'Huawei'
+            ? 'Conditional candidate only: this workflow does not validate SDB hardware, member roles, E-band allocation, aggregation, QoS, failover or two-member capacity. Open New Link Design in SDB mode and verify both member links before planning an upgrade.'
+            : 'Unsupported: no Nokia SDB interoperability is established. Do not infer Huawei SDB support.', 'warning'));
         const equipBadge = equipCheck ? ` <span class="backhaul-status backhaul-status-${equipCheck.status.toLowerCase()}" title="${backhaulEscape(STATUS_LABELS[equipCheck.status] || equipCheck.status)}">${backhaulEscape(STATUS_BADGE_LABELS[equipCheck.status] || equipCheck.status)}</span>` : '';
         
         // Add RSL-based recommendations
@@ -1593,9 +1540,8 @@
         }
         const oldCs = csSelect.value;
         setOptions(csSelect, band.cs.map(cs => ({ value: String(cs), label: String(cs) })), 'Select channel spacing', oldCs);
-        if (!csSelect.value && band.cs.length) csSelect.value = String(band.cs[0]);
-        const spacing = Number(csSelect.value || band.cs[0]);
-        const channels = band.rows[spacing.toFixed(1)] || [];
+        const spacing = csSelect.value === '' ? null : Number(csSelect.value);
+        const channels = spacing == null ? [] : (band.rows[spacing.toFixed(1)] || []);
         setOptions(channelSelect, channels.map((channel, index) => ({
             value: String(index),
             label: `${channel.low} / ${channel.high} MHz · ${channel.cs} MHz CS`,
@@ -1731,8 +1677,10 @@
         ].join('');
         const check = linkConfigCheck(link, {
             model: matchEquipmentName(hwVendor, [hwEquip]) || hwEquip,
+            peerModel: matchEquipmentName(hwVendor, [hwEquip]) || hwEquip,
             board: matchEquipmentName(hwVendor, [$backhaul('backhaulHwBoard').value]) || $backhaul('backhaulHwBoard').value,
             mode: hwVendor === 'Nokia' ? $backhaul('backhaulHwNokiaMode').value : '',
+            peerMode: hwVendor === 'Nokia' ? $backhaul('backhaulHwNokiaMode').value : '',
             modulation: hwMod,
             config: hwConfig,
             bandName: hwBand || null,
@@ -1819,8 +1767,10 @@
         const dishB = $backhaul('backhaulHwDishB').value;
         const check = linkConfigCheck(link, {
             model: matchEquipmentName(vendor, [model]) || model,
+            peerModel: matchEquipmentName(vendor, [model]) || model,
             board: matchEquipmentName(vendor, [board]) || board,
             mode,
+            peerMode: mode,
             modulation,
             config,
             bandName: hwBand || null,
@@ -1841,6 +1791,9 @@
         const sinkFreq = numericValue(link.skFreqMHz) ?? 'Not reported';
         const band = link.otaPlan?.band || (link.freqKey ? (typeof getFreqDisplay === 'function' ? getFreqDisplay(link.freqKey).label : link.freqKey) : 'Not reported');
         const row = (label, value) => `<div class="backhaul-report-row"><span>${backhaulEscape(label)}</span><strong>${value}</strong></div>`;
+        const sdbUpgradeHtml = `<div class="backhaul-report-block"><h4>SDB upgrade assessment</h4><p>${link.vendor === 'Huawei'
+            ? 'Conditional candidate only. This hardware workflow cannot validate RTN/SDB platform compatibility from the selected inventory IDs. Assess both member links, member roles, E-band allocation, aggregation/QoS, capacity fallback and antenna installation in the SDB planner with approved vendor records.'
+            : 'Unsupported: no documented Nokia interoperability with Huawei SDB is available in this project.'}</p></div>`;
         output.innerHTML = `
             <div class="backhaul-report-block">
                 <div class="backhaul-report-title"><i class="fas fa-screwdriver-wrench"></i><span>Hardware upgrade plan</span><span class="${statusClass}">${backhaulEscape(STATUS_LABELS[status] || status)}</span></div>
@@ -1854,6 +1807,7 @@
                 ${check ? row('Engineering check', backhaulEscape(checkSummary(check))) : row('Engineering check', 'No check available — ENG data not loaded.')}
                 <div class="backhaul-report-note"><strong>Before ordering:</strong> confirm board/radio pairing, software release, licensed features and the link budget in Pathloss. Antenna changes require new mounting and alignment; keep-existing entries reuse the installed dishes.</div>
             </div>
+            ${sdbUpgradeHtml}
             ${freqWarningHtml}`;
         output.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
@@ -1932,6 +1886,10 @@
             }))
             .then(data => {
                 frequencyPlan.splice(0, frequencyPlan.length, ...(data.bands || []));
+                setOptions($backhaul('backhaulSdbCommonA'), equipment.Huawei.radios, 'Select common-band radio');
+                setOptions($backhaul('backhaulSdbCommonB'), equipment.Huawei.radios, 'Select common-band radio');
+                setOptions($backhaul('backhaulSdbEbandA'), equipment.Huawei.eband, 'Select inventory identifier');
+                setOptions($backhaul('backhaulSdbEbandB'), equipment.Huawei.eband, 'Select inventory identifier');
                 fillDesignBands();
                 fillHwBands();
                 renderHwChannels();
@@ -2031,6 +1989,23 @@
             currentEquipment();
             renderDesignGuidance();
         });
+        $backhaul('backhaulSwitchToSdb').addEventListener('click', () => {
+            const siteA = $backhaul('backhaulSiteA').value.trim();
+            const siteB = $backhaul('backhaulSiteB').value.trim();
+            if (!$backhaul('backhaulSdbEbandSiteA').value.trim()) $backhaul('backhaulSdbEbandSiteA').value = siteA;
+            if (!$backhaul('backhaulSdbEbandSiteB').value.trim()) $backhaul('backhaulSdbEbandSiteB').value = siteB;
+            $backhaul('backhaulDesignMode').value = 'sdb';
+            renderDesignGuidance();
+            renderDesignReport();
+        });
+        ['backhaulDesignMode', 'backhaulSdbCommonA', 'backhaulSdbCommonB', 'backhaulSdbEbandA', 'backhaulSdbEbandB', 'backhaulSdbEbandSiteA', 'backhaulSdbEbandSiteB', 'backhaulSdbCs', 'backhaulSdbChannel', 'backhaulSdbMaster',
+            'backhaulSdbAllocationConfirmed', 'backhaulSdbCommonCapacityVerified', 'backhaulSdbEbandCapacityVerified',
+            'backhaulSdbSystemLimitVerified', 'backhaulSdbPlatformVerified', 'backhaulSdbAggregationVerified',
+            'backhaulSdbQosVerified', 'backhaulSdbRouteConfirmed', 'backhaulSdbSharedAntenna']
+            .forEach(id => $backhaul(id).addEventListener('change', () => { renderDesignGuidance(); renderDesignReport(); }));
+        ['backhaulSdbCommonCapacity', 'backhaulSdbCommonCapacitySource', 'backhaulSdbEbandCapacity',
+            'backhaulSdbEbandCapacitySource', 'backhaulSdbSystemLimit', 'backhaulSdbSystemLimitSource'].forEach(id =>
+            $backhaul(id).addEventListener('input', () => { renderDesignGuidance(); renderDesignReport(); }));
         $backhaul('backhaulBand').addEventListener('change', () => {
             $backhaul('backhaulChannel').value = '';
             renderDesignChannels();
@@ -2070,6 +2045,10 @@
         $backhaul('backhaulSoftwareCs').addEventListener('change', () => renderSoftwareChannels(true));
         $backhaul('backhaulSoftwareChannel').addEventListener('change', renderUpgradeConfigs);
         $backhaul('backhaulSoftwareMod').addEventListener('change', renderUpgradeConfigs);
+        ['backhaulSoftwareDemand', 'backhaulSoftwareDemandSource'].forEach(id => {
+            $backhaul(id).addEventListener('input', renderUpgradeConfigs);
+            $backhaul(id).addEventListener('change', renderUpgradeConfigs);
+        });
         $backhaul('backhaulRecommendations').addEventListener('click', event => {
             const button = event.target.closest('[data-backhaul-apply]');
             if (button) applyDistanceRecommendation(button);

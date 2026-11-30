@@ -1,0 +1,87 @@
+# Backhaul design engineering notes
+
+## Scope and confidence
+
+The Backhaul Design Studio is preliminary planning assistance. A GREEN result is not a final RF approval; link budget, propagation, rain fade, receiver sensitivity, fade margin and availability remain Pathloss work. The loaded `Frequencies_OTA.csv` is the source for OTA raster rows, including E-band. A raster row is not proof that a site allocation is granted or coordinated.
+
+The app contains a data-driven equipment ruleset in `static/js/backhaul_data.js`. It explicitly leaves many band, channel-spacing, modulation, board, license and generation combinations unknown. Values labelled “verified with conditions” in that ruleset are not a substitute for traceable model/release documentation; deployment engineering must supply the exact part number, hardware revision and software release.
+
+## Implemented changes
+
+| File | Change | Effect |
+| --- | --- | --- |
+| `parser.py` | Normalize 11 GHz and 10.6–11.799 GHz NE frequency values to band 11. | Enables 11 GHz frequency inference and OTA plan attachment. |
+| `static/js/backhaul_data.js` | Add a structured SDB evaluator that distinguishes unsupported vendor combinations, missing input, verified input, capacities, and common-band fallback. Parse BPSK separately from QPSK. | Prevents BPSK from being lost and prevents an equipment pair alone from being labelled a verified SDB solution. |
+| `static/js/backhaul.js` | Remove generic RSL modulation recommendations and radio-level-as-demand comparisons. Require endpoint-aware coordination before a channel can be applied. Distance recommendations now list common-band candidates only; E-band is never a standalone candidate, and distance does not bias toward higher bands. | Prevents false RSL/fade-margin claims and radio-capacity-as-demand comparisons; removes automatic channel fallback on conflict/missing endpoints; directs extra-capacity designs to SDB with a common-band fallback. |
+| `static/js/backhaul.js`, `templates/index.html` | Add explicit software-upgrade busy-hour demand and source/period inputs. | Compares that separately entered measurement only against a labelled planning estimate; never derives demand from link level, radio capacity or neighboring links. |
+| `templates/index.html`, `static/css/style.css`, `static/js/backhaul.js`, `static/js/backhaul_data.js` | Group SDB controls in a responsive dual-member panel and make endpoints/member roles easier to scan. Add E-band-only warning and direct switch to SDB. Add separate endpoint radio/component selectors and endpoint site pair for E-band, OTA spacing/channel, explicit master endpoint, allocation attestation, capacity/system-limit inputs and verification flags. | Rejects different common/E-band endpoint pairs and conventional hardware proposed on E-band; usable aggregate remains unknown until member channels/allocation/route and platform/system limits are verified. The app advises SDB with common-band fallback, never E-band-only. |
+| `test_alpha_design.py`, `test_freq_analysis.py` | Cover SDB UI presence, E-band raster availability and 11 GHz normalization. | Protects the critical new paths. |
+
+The common member can be selected from the ordinary OTA band, channel spacing and duplex controls. The separate E-band channel is selected from E-band rows in `Frequencies_OTA.csv`. The app does not equate those rows with a granted allocation. E-band product identifiers are shown as inventory identifiers because some identifiers’ product roles are not established.
+
+## Equipment compatibility audit
+
+`UNKNOWN` means the available project data does not establish a deployable capability. The model catalog itself provides selected conditional family statements, but not a complete model + revision + software matrix.
+
+| Vendor / model | Verified bands / CS | Modulation / board / XPIC | E-band / SDB / dependencies | Confidence |
+| --- | --- | --- | --- | --- |
+| Huawei XMC-2 | UNKNOWN | UNKNOWN | E-band/SDB UNKNOWN; board, release, license UNKNOWN | REQUIRES_VERIFICATION |
+| Huawei XMC-3 | UNKNOWN | 112 MHz variant dependent; other support UNKNOWN | E-band/SDB UNKNOWN; board and release dependent | Conditional, exact variant required |
+| Huawei XMC-3E | UNKNOWN | 112 MHz conditional on supported IF mode; other limits UNKNOWN | E-band/SDB UNKNOWN; board and release dependent | Conditional, exact variant required |
+| Huawei XMC-5D | UNKNOWN | Catalog notes family maximum 4096QAM for applicable configuration; XPIC UNKNOWN | E-band/SDB UNKNOWN; board, mode and license dependent | Conditional, verify exact configuration |
+| Huawei XMC-5D Pro | UNKNOWN | Catalog documents CA example at 23 GHz only; cannot transfer it to OTA bands; XPIC UNKNOWN | SDB UNKNOWN; software/license/channel support required for CA | Conditional |
+| Huawei ISV 3 | N/A board | Modes listed as IS3/IS2; XPIC license/config dependent | E-band/SDB UNKNOWN | Conditional |
+| Huawei ISM 6 | N/A board | Modes listed as IS3/IS6/IS2; other capability matrix UNKNOWN | E-band/SDB UNKNOWN | Conditional |
+| Huawei ISM 8 | N/A board | Catalog lists mode ceilings; not a connected-ODU guarantee; XPIC UNKNOWN | E-band/SDB UNKNOWN | Conditional |
+| Huawei ISM 10 | UNKNOWN | UNKNOWN | E-band/SDB UNKNOWN | REQUIRES_VERIFICATION |
+| Huawei MXUF4 | N/A | Project catalog identifies an RTN 380 R2 system-board role; RF capabilities UNKNOWN | SDB support UNKNOWN | Conditional role only |
+| Huawei MXXI4B | UNKNOWN | Product role and specifications UNKNOWN | SDB UNKNOWN | REQUIRES_VERIFICATION |
+| Huawei MXXI5E | UNKNOWN | Product role and specifications UNKNOWN | SDB UNKNOWN | REQUIRES_VERIFICATION |
+| Huawei MXUG4 | UNKNOWN | Product role and specifications UNKNOWN | SDB UNKNOWN | REQUIRES_VERIFICATION |
+| Nokia MPT-HC | UNKNOWN | Generation-specific modulation/CS/XPIC UNKNOWN | E-band/SDB UNKNOWN | REQUIRES_VERIFICATION |
+| Nokia MPT-HLS | UNKNOWN | Indoor long-haul system; exact transceiver/platform unknown | E-band/SDB UNKNOWN | REQUIRES_VERIFICATION |
+| Nokia MPT-HQAM | UNKNOWN | Catalog has conditional family modulation/XPIC statements; exact band, CS and endpoint mode required | SDB UNKNOWN | Conditional |
+| Nokia MPT-MC | UNKNOWN | Modulation/CS/XPIC UNKNOWN; PFoE/cabling constraints need checking | E-band/SDB UNKNOWN | REQUIRES_VERIFICATION |
+| Nokia UBT-m | E-band family only; exact tuning/CS UNKNOWN | Adaptive modulation noted; maximum UNKNOWN; single carrier | E-band channel must match exact variant; Huawei SDB interoperability UNKNOWN | Conditional |
+| Nokia UBT-T | Family range stated as 5.8–42 GHz; exact tuning/CS UNKNOWN | Carrier mode and XPIC are variant/config dependent | Not E-band; SDB UNKNOWN | REQUIRES_VERIFICATION |
+
+Source traceability available in the project is limited to notes embedded in the equipment records, without document version/model revision citations. For a verified design, add those source citations and exact versions to the inventory; do not infer them from this table.
+
+## SDB architecture and status
+
+Huawei describes SDB as combining conventional microwave and E-band using link aggregation, adaptive modulation and QoS. Huawei product examples also describe master/slave roles for specific RTN combinations. These are product-family-specific facts and do not establish compatibility for the XMC and MX* inventory identifiers in this project.
+
+Sources:
+
+- [Huawei Super Dual Band solution](https://carrier.huawei.com/en/technical-topics/wireless-network/microwave/super-dual-band)
+- [Huawei RTN 380AX product page](https://carrier.huawei.com/kr/products/wireless-network/microwave/e-band/rtn380ax)
+- [Huawei RTN 380 product page](https://carrier.huawei.com/en/products/wireless-network/microwave/e-band/rtn380)
+- [Huawei MTN SDB deployment release](https://www.huawei.com/en/news/2024/10/mtn-sdb-ibt)
+
+The application currently implements a conditional candidate check, not an equipment-verified SDB design. Huawei is the only vendor accepted by the evaluator; Nokia returns unsupported because no interoperability is established. The SDB panel reports both endpoint selections, common and E-band member channels, OTA raster and operator allocation attestation, master endpoint, aggregation/QoS status, and antenna proposal. If a planner enters member capacities and marks them verified, the evaluator reports the member sum; it reports usable aggregate only when the system limit, platform, aggregation and QoS are also marked verified. It compares common-band member capacity against the protected traffic target and marks E-band unavailable service capacity unknown until platform and scheduling are verified. These flags are planner attestations, not automatically sourced evidence, and the overall status stays conditional because model-specific common-band/equipment/antenna facts remain unknown.
+
+Not implemented/verified yet: exact RTN/EM6D hardware combinations and software release restrictions; hardware-validated master/slave roles; automatic member link-budget capacity; vendor-defined scheduling and degradation behavior; E-band endpoint component role matching; antenna model combinations; separate antenna mounting/clearance/cable/power/surge checks; protection behavior; and member-specific Pathloss handover. Hardware and Software Upgrade now display an SDB candidate/rejection advisory, but do not generate an SDB migration design or validate its member hardware/software.
+
+## Capacity and Pathloss
+
+The existing capacity function is explicitly an estimate: channel spacing × a modulation spectral-efficiency lookup × a fixed 0.6 efficiency assumption, with a 0.75 planning headroom. It is neither a manufacturer throughput table nor measured traffic demand. `1+1` is treated as one usable carrier; XPIC, 2+0, 4+0 and CA have separate configuration handling and conditional compatibility notes. Do not use that estimated result as SDB verified member capacity.
+
+For conventional and E-band member links, Pathloss still needs site coordinates/elevations, path profile/obstructions, antenna model/gain/height/polarization, cable and connector losses, transmit power, receiver sensitivity by modulation/channel width, interference, rain/climate data and availability target. SDB requires those checks independently for both members plus verified aggregation/scheduler behavior and service behavior when E-band degrades or fails. The common-band-only member capacity must meet the protected traffic target if that is the design requirement.
+
+No numerical engineering example is asserted here because the required model-specific throughput and link-budget inputs are absent.
+
+## Test report
+
+Baseline before changes: `python -m pytest -q` reported 38 passed, 4 failed. The failures depended on absent fixture files (`MLR.csv`, `GNE global.xlsx`, `cong.xlsx`).
+
+Final after the latest SDB and recommendation changes: `python -m pytest -q` reported 41 passed, 4 failed. The same four GNE/congestion tests still cannot run because those fixture files are absent. The four existing tests were not removed or weakened. `python -m compileall -q app.py parser.py` completed successfully and `git diff --check` passed.
+
+The focused JavaScript engine suite `node --test test_backhaul_engine.cjs` passes 9/9 using a temporary Node 22.23.4 runtime outside the project; both Backhaul JavaScript files pass Node syntax checks. It covers modulation/configuration distinctions, unknown dependencies and bands, known hardware/band rejection, SDB vendor rejection, source-backed capacity/fallback, and endpoint-pair mismatch. `test_alpha_design.py`, `test_freq_analysis.py`, and the engine suite cover SDB UI presence, E-band raster exposure, and 11 GHz normalization. Browser-level UI behavior and full RSL/upgrade interaction flows are not covered by an automated browser test in this environment.
+
+## Remaining limitations
+
+- The implementation does not yet meet full SDB acceptance: no verified SDB equipment matrix, member budget/capacity, scheduling, E-band availability allocation, physical installation validation, or upgrade workflow integration.
+- E-band raster availability in `Frequencies_OTA.csv` is not a site/channel grant; operator coordination remains required.
+- Exact hardware/software/license compatibility and manufacturer throughput data remain absent for most listed models.
+- No automated browser test runner is installed, and the existing GNE regression fixture files are absent from this checkout.
+- Pathloss remains the final RF validation environment.

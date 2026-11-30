@@ -4,7 +4,7 @@ from pathlib import Path
 import openpyxl
 
 from app import create_app
-from parser import add_ota_upgrade_plans, build_ota_upgrade_plan, find_gne_routes, load_ota_frequency_plan, parse_congestion_excel, parse_csv_to_links, parse_gne_in_service_excel, parse_nokia_congestion_excel, parse_nokia_link_table, resolve_link_frequency_pair, resolve_station_types
+from parser import add_ota_upgrade_plans, build_ota_upgrade_plan, find_gne_routes, get_freq_key, infer_freq_from_mhz, load_ota_frequency_plan, parse_congestion_excel, parse_csv_to_links, parse_gne_in_service_excel, parse_nokia_congestion_excel, parse_nokia_link_table, resolve_link_frequency_pair, resolve_station_types
 
 
 def test_create_app_sets_safe_default_config():
@@ -28,6 +28,8 @@ def test_ota_frequency_plan_matches_link_channels():
     assert len(links[0]['otaPlan']['upgrades'][0]['channels']) == 2
     assert links[1]['otaPlan']['band'] == '38 Ghz'
     assert links[1]['otaPlan']['current']['cs'] == 56
+
+
     assert [upgrade['cs'] for upgrade in links[1]['otaPlan']['upgrades']] == [112]
     assert [layer['cs'] for layer in links[1]['otaPlan']['layers']] == [7, 14, 28, 56, 112]
     current_layer = next(layer for layer in links[1]['otaPlan']['layers'] if layer['cs'] == 56)
@@ -58,6 +60,15 @@ def test_ota_frequency_plan_matches_link_channels():
 
     eighteen = next(band for band in plan['bands'] if band['name'] == '18 GHz')
     assert eighteen['cs'] == [28.0, 56.0, 112.0]
+
+
+def test_11ghz_frequency_normalization_uses_authoritative_ota_channels():
+    plan = load_ota_frequency_plan('Frequencies_OTA.csv')
+    assert get_freq_key('11') == '11'
+    assert get_freq_key('10.7') == '11'
+    assert infer_freq_from_mhz('10700') == '11'
+    band = next(item for item in plan['bands'] if item['name'].startswith('11'))
+    assert {40, 41, 42, 43, 44}.issubset(set(band['cs']))
 
     mlr_55 = build_ota_upgrade_plan('18930', '17920', '18', plan, current_cs=55)
     assert mlr_55['current']['cs'] == 56

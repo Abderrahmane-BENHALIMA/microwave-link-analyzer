@@ -66,7 +66,7 @@ def normalize_ota_cs(value):
 def get_freq_key(val):
     """
     Return normalized frequency band key.
-    Recognized bands: 7, 15, 18, 26, 38, 42, 81 (E-band).
+    Recognized bands: 7, 11, 15, 18, 26, 38, 42, 81 (E-band).
     Returns None for undefined values (0, /, empty, etc.).
     """
     if pd.isna(val) or not val:
@@ -93,7 +93,7 @@ def get_freq_key(val):
         return '7'
     # Other bands
     key = str(round(num))
-    if key in ('15', '18', '26', '38', '42'):
+    if key in ('11', '15', '18', '26', '38', '42'):
         return key
     return None
 
@@ -109,6 +109,8 @@ def infer_freq_from_mhz(val):
 
     if 6000 <= mhz <= 7999:
         return '7'
+    if 10600 <= mhz <= 11799:
+        return '11'
     elif 14000 <= mhz <= 15999:
         return '15'
     elif 17000 <= mhz <= 18999:

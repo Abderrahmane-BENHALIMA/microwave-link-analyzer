@@ -464,6 +464,8 @@ window.BackhaulEng = (() => {
             const order = Number(qam[1]);
             return { order, se: MOD_SE[`${order}QAM`] != null ? MOD_SE[`${order}QAM`] + (light ? LIGHT_SE_BONUS : 0) : null, light, raw: text };
         }
+        const bpsk = text.match(/B\s*PSK/i);
+        if (bpsk) return { order: 2, se: MOD_SE.BPSK, light: false, raw: text };
         const psk = text.match(/(\d*)\s*(Q?PSK)/i);
         if (psk) {
             const order = psk[1] ? Number(psk[1]) : 4; // bare "PSK" treated as QPSK
@@ -589,6 +591,13 @@ window.BackhaulEng = (() => {
         const boardRec = vendor === 'Huawei' ? getBoard(vendor, board) : null;
         const ghz = bandGHz(bandName);
         const csNum = Number(cs);
+        const isEband = ghz != null && ghz >= 70;
+
+        // These dependencies are not represented by the imported inventory.
+        // Keep them visible so the shared result cannot be GREEN on radio fields alone.
+        push('Software release', 'unknown', 'Exact installed/proposed software release and model-specific interoperability matrix are not provided by the loaded inventory.');
+        push('Feature licenses', 'unknown', 'Feature licenses and entitlement state are not present in the loaded inventory and require approved vendor confirmation.');
+        push('Pathloss RF validation', 'unknown', 'Receiver sensitivity, path loss, fade margin, rain, interference and availability have not been validated in Pathloss.');
 
         // --- Djezzy frequency plan check ---
         if (bandName && Array.isArray(bandCs) && bandCs.length) {
@@ -604,10 +613,10 @@ window.BackhaulEng = (() => {
             push('Djezzy frequency plan', 'unknown', 'No band/CS context supplied.');
         }
 
-        // --- 11 GHz unusual CS flag ---
+        // --- 11 GHz OTA coordination note ---
         if (ghz === 11) {
             push('11 GHz channel spacing', 'warn',
-                '11 GHz CS values 40-44 MHz are unusual vs common MW plans - preserved as supplied; verify against Djezzy coordination data.');
+                '11 GHz OTA CS values are loaded from Frequencies_OTA.csv; confirm the selected duplex pair remains coordinated at both endpoints.');
         }
 
         // --- Equipment record ---
@@ -618,6 +627,17 @@ window.BackhaulEng = (() => {
         } else {
             push('Equipment record', odu.confidence === CONFIDENCE.REQUIRES_VERIFICATION ? 'warn' : 'pass',
                 `${model} (${odu.category}) - confidence ${odu.confidence}. ${odu.notes}`);
+        }
+
+        if (vendor === 'Huawei' && model) {
+            const isEbandIdentifier = Boolean(EQUIPMENT.Huawei.eband[model]);
+            if (isEband && !isEbandIdentifier) {
+                push('RF band / hardware match', 'fail', `${model} is catalogued as conventional equipment, not an E-band radio. Select a separately verified E-band radio/component; inventory identifiers alone do not establish E-band RF capability.`);
+            } else if (!isEband && isEbandIdentifier) {
+                push('RF band / hardware match', 'fail', `${model} is catalogued as an E-band-related component and cannot be treated as a conventional-band ODU.`);
+            } else {
+                push('RF band / hardware match', 'unknown', `${model} does not have an authoritative supported-band/tuning-range matrix in the loaded inventory. Verify this exact hardware variant against approved vendor data.`);
+            }
         }
 
         // --- Huawei ODU + IF board + mode ---
@@ -773,6 +793,109 @@ window.BackhaulEng = (() => {
         return { status, checks, capacity, confidence: odu?.confidence || null };
     }
 
+    /**
+     * Evaluate a Huawei SDB proposal. Capacity inputs are only accepted when
+     * their member capacity is explicitly marked verified; no member capacity
+     * is inferred from frequency or equipment names.
+     */
+    function evaluateSdb({ vendor, commonBand, siteA, siteB, ebandSiteA, ebandSiteB, commonEndpointA,
+        commonEndpointB, ebandEndpointA, ebandEndpointB, commonChannelSelected,
+        ebandChannelSelected, commonCapacityMbps, commonCapacitySource,
+        commonCapacityVerified, ebandCapacityMbps, ebandCapacityVerified,
+        ebandCapacitySource, systemLimitMbps, systemLimitSource, systemLimitVerified, ebandAllocationAvailable,
+        allocationConfirmed, sdbPlatformVerified, aggregationVerified,
+        qosVerified, masterEndpoint, commonFallbackRequiredMbps, samePhysicalRoute,
+        sharedAntenna, sharedAntennaVerified }) {
+        const checks = [];
+        const push = (code, result, detail) => checks.push({ code, result, detail });
+        const validVendor = vendor === 'Huawei';
+        push('SDB_VENDOR', validVendor ? 'pass' : 'fail', validVendor
+            ? 'Huawei SDB is a vendor-specific architecture; Nokia compatibility is not inferred.'
+            : 'No vendor interoperability is established for this SDB plan.');
+        const endpointsMatch = Boolean(siteA && siteB && String(siteA).trim().toLowerCase() !== String(siteB).trim().toLowerCase());
+        push('SDB_ENDPOINTS', endpointsMatch ? 'pass' : 'unknown', endpointsMatch
+            ? `Member endpoints are ${siteA} and ${siteB}. Common member equipment: ${commonEndpointA || 'unknown'} / ${commonEndpointB || 'unknown'}; E-band components: ${ebandEndpointA || 'unknown'} / ${ebandEndpointB || 'unknown'}. Exact endpoint compatibility still depends on the verified platform matrix.`
+            : 'Enter two distinct endpoint sites for both member links.');
+        const pairKey = (a, b) => [String(a || '').trim().toLowerCase(), String(b || '').trim().toLowerCase()].sort().join('|');
+        const ebandPairPresent = Boolean(String(ebandSiteA || '').trim() && String(ebandSiteB || '').trim());
+        const ebandPairMatches = ebandPairPresent && endpointsMatch && pairKey(siteA, siteB) === pairKey(ebandSiteA, ebandSiteB);
+        const ebandPairConflicts = ebandPairPresent && endpointsMatch && !ebandPairMatches;
+        push('SDB_MEMBER_ENDPOINTS', ebandPairConflicts ? 'fail' : ebandPairMatches ? 'pass' : 'unknown', ebandPairConflicts
+            ? `E-band member endpoints ${ebandSiteA} / ${ebandSiteB} do not match common-band endpoints ${siteA} / ${siteB}.`
+            : ebandPairMatches ? 'E-band member uses the same endpoint pair as the common-band member.'
+                : 'Enter both E-band member sites to verify the member endpoint pair.');
+        const endpointModelsPresent = Boolean(commonEndpointA && commonEndpointB && ebandEndpointA && ebandEndpointB);
+        push('SDB_ENDPOINT_EQUIPMENT', 'unknown', endpointModelsPresent
+            ? 'Both endpoint selections are present, but the inventory identifiers do not establish radio roles or endpoint interoperability.'
+            : 'Select and verify the common-band radio and E-band component independently at both endpoints.');
+        const commonBandGhz = bandGHz(commonBand);
+        const commonBandValid = Boolean(commonBand && commonBandGhz != null && commonBandGhz < 70);
+        push('SDB_COMMON_BAND', commonBandGhz != null && commonBandGhz >= 70 ? 'fail' : commonBandValid ? 'unknown' : 'unknown', commonBandGhz != null && commonBandGhz >= 70
+            ? 'SDB requires a common microwave band plus E-band; E-band cannot serve as both members.'
+            : commonBandValid
+                ? `Common-band ${commonBand} is selected; channel coordination and RF feasibility still require validation.`
+                : 'Select a common-band microwave member from the OTA frequency plan.');
+        push('SDB_MEMBER_CHANNELS', commonChannelSelected && ebandChannelSelected ? 'unknown' : 'unknown',
+            commonChannelSelected && ebandChannelSelected
+                ? 'Both member duplex pairs are selected from the OTA raster; site assignment and RF feasibility still require verification.'
+                : 'Select a common-band and E-band duplex pair from the OTA raster.');
+        const allocationOk = Boolean(ebandAllocationAvailable && allocationConfirmed && ebandPairMatches && ebandChannelSelected);
+        push('SDB_EBAND_ALLOCATION', allocationOk ? 'pass' : 'unknown', allocationOk
+            ? 'Operator-confirmed E-band route allocation and OTA raster entry are both present.'
+            : (ebandAllocationAvailable
+                ? 'REQUIRES_VERIFICATION: OTA raster exists, but site allocation has not been operator-confirmed.'
+                : 'REQUIRES_VERIFICATION: no authoritative E-band frequency/channel raster is loaded.'));
+        push('SDB_EBAND_MEMBER', ebandCapacityVerified ? 'pass' : 'unknown', ebandCapacityVerified
+            ? 'E-band capacity is marked verified by supplied engineering data.'
+            : 'E-band equipment, channel, member capacity and RF feasibility are not verified.');
+        push('SDB_PLATFORM', sdbPlatformVerified ? 'pass' : 'unknown', sdbPlatformVerified
+            ? 'SDB platform compatibility was externally verified for the exact hardware and software.'
+            : 'REQUIRES_VERIFICATION: selected inventory identifiers do not establish Huawei SDB platform compatibility.');
+        push('SDB_AGGREGATION', aggregationVerified ? 'pass' : 'unknown', aggregationVerified
+            ? `Aggregation group, service interfaces and master Site ${masterEndpoint || 'unspecified'} / slave peer roles are marked verified.`
+            : `Super EPLA/aggregation group, master Site ${masterEndpoint || 'unspecified'} / slave peer roles and service interfaces require platform-specific verification.`);
+        push('SDB_QOS', qosVerified ? 'pass' : 'unknown', qosVerified
+            ? 'QoS scheduling and service distribution are marked verified.'
+            : 'QoS policy, scheduling behavior and traffic distribution are not configured or verified.');
+        const routeMatches = Boolean(samePhysicalRoute && ebandPairMatches && endpointsMatch);
+        push('SDB_ROUTE', ebandPairConflicts ? 'fail' : routeMatches ? 'pass' : 'unknown', ebandPairConflicts
+            ? 'The E-band member endpoint pair differs from the common-band pair; the SDB route is invalid.' : routeMatches
+            ? 'User has confirmed both members use the same physical route; field survey still required.'
+            : 'Standard point-to-point SDB requires both member links to connect the same endpoint pair/route.');
+        if (sharedAntenna) push('SDB_ANTENNA', sharedAntennaVerified ? 'unknown' : 'fail', sharedAntennaVerified
+            ? 'Shared dual-band antenna is marked compatible; confirm exact antenna and radio combination.'
+            : 'Shared-antenna SDB is unsupported until the exact dual-band antenna and radio combination is verified.');
+        else push('SDB_ANTENNA', 'unknown', 'Separate common-band and E-band antenna models, mounting, clearance, alignment and cabling require independent installation review.');
+        const c = commonCapacityVerified && String(commonCapacitySource || '').trim() && Number.isFinite(Number(commonCapacityMbps)) && Number(commonCapacityMbps) > 0 ? Number(commonCapacityMbps) : null;
+        const e = ebandCapacityVerified && String(ebandCapacitySource || '').trim() && Number.isFinite(Number(ebandCapacityMbps)) && Number(ebandCapacityMbps) > 0 ? Number(ebandCapacityMbps) : null;
+        const memberSum = c != null && e != null ? c + e : null;
+        const limit = systemLimitVerified && String(systemLimitSource || '').trim() && Number.isFinite(Number(systemLimitMbps)) && Number(systemLimitMbps) > 0 ? Number(systemLimitMbps) : null;
+        const proposalInputsVerified = commonBandValid && commonChannelSelected && ebandChannelSelected
+            && ebandPairMatches && allocationOk && samePhysicalRoute && endpointsMatch;
+        const combined = memberSum != null && limit != null && aggregationVerified && qosVerified && sdbPlatformVerified && proposalInputsVerified
+            ? Math.min(memberSum, limit) : null;
+        const fallback = c;
+        const fallbackTarget = Number(commonFallbackRequiredMbps);
+        push('SDB_CAPACITY', combined != null ? 'pass' : 'unknown', combined != null
+            ? `Conditional supported aggregate ceiling is ${combined} Mbit/s: min(verified member sum ${memberSum}, verified system limit ${limit}).`
+            : memberSum != null
+                ? `Verified member sum is ${memberSum} Mbit/s, but usable aggregate remains unknown until both member channels/allocation/route and the system limit, platform, aggregation and QoS are verified.`
+                : 'Aggregate capacity unavailable until both member net capacities are verified.');
+        const fallbackReady = fallback != null && Number.isFinite(fallbackTarget) && fallbackTarget > 0;
+        const fallbackResult = !fallbackReady ? 'unknown' : fallback < fallbackTarget ? 'fail'
+            : (aggregationVerified && qosVerified && sdbPlatformVerified && proposalInputsVerified ? 'pass' : 'unknown');
+        push('SDB_FALLBACK', fallbackResult,
+            !fallbackReady
+                ? 'Common-band fallback capacity or protected traffic requirement is missing.'
+                : `Common-band member provides ${fallback} Mbit/s against required ${fallbackTarget} Mbit/s when E-band is unavailable${fallback < fallbackTarget ? ' (insufficient)' : (aggregationVerified && qosVerified && sdbPlatformVerified && proposalInputsVerified ? ' (scheduling and member route marked verified)' : ' (raw member capacity meets target; service failover remains unverified)')}.`);
+        const status = checks.some(item => item.result === 'fail') ? 'SDB_UNSUPPORTED'
+            : checks.every(item => item.result === 'pass') ? 'SDB_VERIFIED_WITH_INPUTS'
+                : 'SDB_COMPATIBILITY_UNKNOWN';
+        return { status, checks, capacity: { combinedMbps: combined, memberSumMbps: memberSum,
+            commonFallbackMbps: fallback, ebandDegradedMbps: aggregationVerified && qosVerified && sdbPlatformVerified && proposalInputsVerified ? fallback : null,
+            commonMemberVerified: c != null, ebandMemberVerified: e != null } };
+    }
+
     /* ------------------------------------------------------------------ *
      *  Public API                                                         *
      * ------------------------------------------------------------------ */
@@ -786,6 +909,7 @@ window.BackhaulEng = (() => {
         parseModulation, modulationOrder,
         estimateCapacity, carrierCountForConfig,
         checkConfiguration,
+        evaluateSdb,
         checkNokiaFrequency, checkNokiaChannelSpacing, checkNokiaModulation, checkNokiaEndpoints,
         nokiaFamilyForBand, NOKIA_FREQ_FAMILIES,
         // exposed constants for UI labels
