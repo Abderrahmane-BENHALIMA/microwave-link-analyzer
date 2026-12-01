@@ -11,6 +11,7 @@ let congestionChartInstance = null;
 let wilayaChartInstance = null;
 let wilayaChartSortMode = 'total-desc'; // Track wilaya chart sorting mode
 let wilayaChartScaleMode = 'linear'; // Track wilaya chart scale mode: 'logarithmic' or 'linear'
+let isRestoringSavedFiles = false;
 let currentPage = 1;
 const pageSize = 24;
 
@@ -90,6 +91,7 @@ async function restoreSavedFiles() {
     const appWasInert = appShell?.inert || false;
     const message = $('startupLoadingMessage');
     const progress = $('startupLoadingProgress');
+    let restoredAny = false;
     try {
         const saved = await getSavedFiles();
         if (!saved.length) return;
@@ -132,12 +134,21 @@ async function restoreSavedFiles() {
         const indicator = $('localFilesStatus');
         if (indicator) indicator.textContent = 'Restoring files saved in this browser…';
         if (message) message.textContent = `Restoring ${savedUploads.length} saved report${savedUploads.length === 1 ? '' : 's'}…`;
+        isRestoringSavedFiles = true;
         await Promise.allSettled(savedUploads.map(restoreUpload));
+        restoredAny = true;
     } catch (error) {
         const indicator = $('localFilesStatus');
         if (indicator) indicator.textContent = 'Could not restore saved files';
         showToast('Could not restore locally saved files: ' + error.message, 'error');
     } finally {
+        isRestoringSavedFiles = false;
+        if (restoredAny) {
+            mergeAndRender();
+            populateGneInventoryFilters();
+            refreshGneSiteOptions();
+            renderGneRoutes();
+        }
         if (overlay) overlay.classList.add('hidden');
         if (appShell) {
             appShell.inert = appWasInert;
@@ -185,6 +196,7 @@ const cardContainer = $('cardContainer');
 const searchInput = $('searchInput');
 const regionFilter = $('regionFilter');
 const regionChartFilter = $('regionChartFilter');
+const wilayaChartVendorFilter = $('wilayaChartVendorFilter');
 const wilayaMultiselect = $('wilayaMultiselect');
 const wilayaDropdownBtn = $('wilayaDropdownBtn');
 const wilayaDropdownLabel = $('wilayaDropdownLabel');
@@ -234,7 +246,6 @@ const resultCount = $('resultCount');
 const cardViewBtn = $('cardViewBtn');
 const tableViewBtn = $('tableViewBtn');
 const tableWrap = $('tableWrap');
-const linksTableBody = $('linksTableBody');
 let currentView = 'cards';
 const toast = $('toast');
 const toastStack = $('toastStack');
@@ -248,6 +259,8 @@ const cong00 = $('cong00');
 const cong70 = $('cong70');
 const cong80 = $('cong80');
 const cong90 = $('cong90');
+const congMissing = $('congMissing');
+const congUnknown = $('congUnknown');
 const congTotal = $('congTotal');
 const statLinks = $('statLinks');
 const statFreqs = $('statFreqs');
@@ -476,7 +489,7 @@ function uploadMLR(file, persist = true) {
             if (persist) persistUploadedFile('mlr', file);
             else markFileRestored(persist);
             refreshGneSiteOptions();
-            mergeAndRender();
+            if (!isRestoringSavedFiles) mergeAndRender();
             showToast('Loaded '+data.length+' links from MLR CSV', 'success');
             $('mlrUploadLabel').textContent = 'MLR loaded — ' + data.length + ' links';
         })
@@ -505,7 +518,7 @@ function uploadCongestion(file, persist = true) {
             congestionData.huawei = { ...data, links: data.links.map(link => ({ ...link, vendor: 'Huawei' })) };
             if (persist) persistUploadedFile('huaweiCongestion', file);
             else markFileRestored(persist);
-            mergeAndRender();
+            if (!isRestoringSavedFiles) mergeAndRender();
             showToast('Loaded congestion data for '+data.links.length+' links', 'success');
             $('congestionUploadLabel').textContent = 'Congestion loaded — ' + data.links.length + ' links';
         })
@@ -536,7 +549,7 @@ function uploadNokiaLinkTable(file, persist = true) {
             if (persist) persistUploadedFile('nokiaLinks', file);
             else markFileRestored(persist);
             refreshGneSiteOptions();
-            mergeAndRender();
+            if (!isRestoringSavedFiles) mergeAndRender();
             showToast('Loaded ' + data.length + ' Nokia links', 'success');
             $('nokiaLinkTableUploadLabel').textContent = 'Nokia Link Table loaded — ' + data.length + ' links';
         })
@@ -565,7 +578,7 @@ function uploadNokiaCongestion(file, persist = true) {
             congestionData.nokia = data;
             if (persist) persistUploadedFile('nokiaCongestion', file);
             else markFileRestored(persist);
-            mergeAndRender();
+            if (!isRestoringSavedFiles) mergeAndRender();
             showToast('Loaded Nokia congestion data for ' + data.links.length + ' links', 'success');
             $('nokiaCongestionUploadLabel').textContent = 'Nokia congestion loaded — ' + data.links.length + ' links';
         })
@@ -589,9 +602,18 @@ function mergeAndRender() {
         return;
     }
 
+    const normalizeLinkName = value => String(value || '').trim().replace(/\s+/g, '').toLowerCase();
+    const linkIdentity = link => {
+        const vendor = link.vendor || 'Huawei';
+        const linkName = normalizeLinkName(link.linkName);
+        const subLink = vendor === 'Nokia'
+            ? normalizeLinkName(link.subLinkName || link.subLinkId || `${link.srcNE || ''}:${link.sinkNE || ''}`)
+            : '';
+        return `${vendor}:${linkName}:${subLink}`;
+    };
     const congMap = {};
     congestionLinks.forEach(c => {
-        const key = `${c.vendor || 'Huawei'}:${String(c.linkName || '').trim().replace(/\s+/g, '').toLowerCase()}`;
+        const key = `${c.vendor || 'Huawei'}:${normalizeLinkName(c.linkName)}`;
         if (key && !congMap[key]) congMap[key] = c;
     });
     const normalizeMatchText = value => String(value || '')
@@ -599,7 +621,7 @@ function mergeAndRender() {
         .replace(/[^a-z0-9]+/g, '');
     const findCongestionMatches = link => {
         const linkName = String(link.linkName || '').trim();
-        const exact = congMap[`${link.vendor || 'Huawei'}:${linkName.replace(/\s+/g, '').toLowerCase()}`];
+        const exact = congMap[`${link.vendor || 'Huawei'}:${normalizeLinkName(link.linkName)}`];
         if (exact) return [exact];
         if (linkName.length >= 5) return [];
 
@@ -615,24 +637,12 @@ function mergeAndRender() {
     };
     const seenLinks = new Set();
     mergedData = allData.reduce((uniqueLinks, link) => {
-        const key = `${link.vendor || 'Huawei'}:${String(link.linkName || '').trim().replace(/\s+/g, '').toLowerCase()}`;
+        const key = linkIdentity(link);
         if (!key || seenLinks.has(key)) return uniqueLinks;
         seenLinks.add(key);
         const congestionMatches = findCongestionMatches(link);
         let congestion = congestionMatches[0] || null;
-        if (!congestion && congestionLinks.length) {
-            congestion = {
-                vendor: link.vendor || 'Huawei',
-                linkName: link.linkName,
-                wilaya: link.wilaya || '—',
-                bwUtil: 0,
-                bwKbps: 0,
-                throughputMbps: 0,
-                drop: 0,
-                rang: '[00%-70%]',
-                isDefault: true
-            };
-        } else if (congestion && (!congestion.wilaya || congestion.wilaya === '—')) {
+        if (congestion && (!congestion.wilaya || congestion.wilaya === '—')) {
             congestion.wilaya = link.wilaya || congestion.wilaya || '—';
         }
         const protection = link.protection || (link.nokiaConfig || `${1 + (link.variants ? link.variants.length : 0)}+0`);
@@ -641,6 +651,9 @@ function mergeAndRender() {
             protection,
             wilaya: link.wilaya || (congestion ? congestion.wilaya : '—'),
             congestion,
+            congestionStatus: congestion
+                ? 'Matched'
+                : (congestionLinks.length ? 'No matching report' : 'Not loaded'),
             congestionVariants: congestionMatches.length > 0
                 ? (Array.isArray(congestion.variants) ? congestion.variants : [])
                     .concat(congestionMatches.slice(1))
@@ -688,12 +701,7 @@ function renderAll() {
     populateWilayaFilter();
     populateCongestionFilter();
     syncRegionFilters(regionFilter.value || regionChartFilter.value || '');
-    // Show stats and charts with all data
-    renderStats(mergedData);
-    renderChart(mergedData);
-    renderCongestionStats(mergedData);
-    renderWilayaCongestionChart(mergedData);
-    // Then apply filters (which will update everything including stats/charts)
+    // applyFiltersAndRender is the single rendering path for this dataset.
     applyFiltersAndRender();
     if (overviewEmpty) overviewEmpty.classList.toggle('hidden', mergedData.length > 0);
     if (linksEmpty) linksEmpty.classList.add('hidden');
@@ -866,6 +874,7 @@ function populateWilayaFilter() {
 function populateCongestionFilter() {
     if (!congestionOptionsList) return;
     const congestionOptions = [
+        { value: 'No matching report', label: 'No matching report' },
         { value: 'No traffic recorded', label: 'No traffic recorded' },
         { value: '[00%-70%]', label: '00%-70%' },
         { value: '[70%-80%]', label: '70%-80%' },
@@ -1075,30 +1084,18 @@ function isNoTrafficLink(congestion) {
     if (congestion.isNoTraffic === true) return true;
     const rang = String(congestion.rang || '').trim().toLowerCase();
     if (rang === 'no traffic recorded' || rang === '[no traffic recorded]' ||
-        rang === 'no traffic' || rang === '[no traffic]' ||
-        rang === 'na' || rang === '[na]' || rang === 'n/a' || rang === '[n/a]') {
+        rang === 'no traffic' || rang === '[no traffic]') {
         return true;
     }
     const bwUtil = String(congestion.bwUtil !== undefined && congestion.bwUtil !== null ? congestion.bwUtil : '').trim().toLowerCase();
-    if (bwUtil === 'na' || bwUtil === 'n/a' || bwUtil === 'null' || bwUtil === 'nan') {
-        return true;
-    }
-    const bwKbps = String(congestion.bwKbps !== undefined && congestion.bwKbps !== null ? congestion.bwKbps : '').trim().toLowerCase();
-    if (bwKbps === 'na' || bwKbps === 'n/a') {
-        return true;
-    }
-    const drop = String(congestion.drop !== undefined && congestion.drop !== null ? congestion.drop : '').trim().toLowerCase();
-    if (drop === 'na' || drop === 'n/a') {
-        return true;
-    }
-    if (congestion.bwUtil === null || congestion.bwUtil === undefined || isNaN(parseFloat(congestion.bwUtil))) {
+    if (bwUtil === 'na' || bwUtil === 'n/a') {
         return true;
     }
     return false;
 }
 
 function renderCongestionStats(links) {
-    let cNA = 0, c00 = 0, c70 = 0, c80 = 0, c90 = 0;
+    let cNA = 0, c00 = 0, c70 = 0, c80 = 0, c90 = 0, cMissing = 0, cUnknown = 0;
     links.forEach(l => {
         if (l.congestion) {
             if (isNoTrafficLink(l.congestion)) {
@@ -1111,9 +1108,11 @@ function renderCongestionStats(links) {
                     else if (util >= 70) c70++;
                     else c00++;
                 } else {
-                    cNA++;
+                    cUnknown++;
                 }
             }
+        } else if (l.congestionStatus === 'No matching report') {
+            cMissing++;
         }
     });
     const totalCongested = c70 + c80 + c90;
@@ -1122,9 +1121,11 @@ function renderCongestionStats(links) {
     if (cong70) cong70.textContent = c70;
     if (cong80) cong80.textContent = c80;
     if (cong90) cong90.textContent = c90;
+    if (congMissing) congMissing.textContent = cMissing;
+    if (congUnknown) congUnknown.textContent = cUnknown;
     if (congTotal) congTotal.textContent = totalCongested;
 
-    // Update chart - show No Traffic + all 4 ranges
+    // Keep unmatched inventory out of utilization bands and label it separately.
     const ctx = document.getElementById('congestionChart').getContext('2d');
     if (congestionChartInstance) { congestionChartInstance.destroy(); congestionChartInstance = null; }
     const isDark = getTheme() === 'dark';
@@ -1133,11 +1134,11 @@ function renderCongestionStats(links) {
     congestionChartInstance = new Chart(ctx, {
         type: 'bar',
         data: {
-            labels: ['No Traffic', '00%-70%', '70%-80%', '80%-90%', '90%-100%'],
+            labels: ['No Traffic', '00%-70%', '70%-80%', '80%-90%', '90%-100%', 'No matching report', 'Utilization unavailable'],
             datasets: [{
                 label: 'Links',
-                data: [cNA, c00, c70, c80, c90],
-                backgroundColor: ['#757575', '#4caf50', '#ff9800', '#f44336', '#b71c1c'],
+                data: [cNA, c00, c70, c80, c90, cMissing, cUnknown],
+                backgroundColor: ['#757575', '#4caf50', '#ff9800', '#f44336', '#b71c1c', '#78909c', '#b0bec5'],
                 borderRadius: 4,
                 barPercentage: 0.6,
             }]
@@ -1184,20 +1185,32 @@ function updateCongestionChartColors() {
 
 function renderWilayaCongestionChart(links) {
     const selectedRegion = regionChartFilter && regionChartFilter.value ? regionChartFilter.value : (regionFilter && regionFilter.value ? regionFilter.value : '');
-    const regionFilteredLinks = selectedRegion ? links.filter(link => getLinkRegion(link.linkName) === selectedRegion) : links;
+    const selectedVendor = wilayaChartVendorFilter ? wilayaChartVendorFilter.value : '';
+    const vendorFilteredLinks = selectedVendor
+        ? links.filter(link => (link.vendor || 'Huawei') === selectedVendor)
+        : links;
+    const regionFilteredLinks = selectedRegion
+        ? vendorFilteredLinks.filter(link => getLinkRegion(link.linkName) === selectedRegion)
+        : vendorFilteredLinks;
 
-    // Group links by wilaya and count links in each congestion range
+    // Group links by wilaya without treating unmatched records as zero utilization.
     const wilayaData = {};
     regionFilteredLinks.forEach(l => {
         const wilaya = (l.congestion && l.congestion.wilaya && l.congestion.wilaya !== '—') ? l.congestion.wilaya : (l.wilaya && l.wilaya !== '—' ? l.wilaya : null);
         if (wilaya) {
             if (!wilayaData[wilaya]) {
-                wilayaData[wilaya] = { 'no-traffic': 0, '00-70': 0, '70-80': 0, '80-90': 0, '90-100': 0 };
+                wilayaData[wilaya] = { 'no-report': 0, 'no-traffic': 0, 'unknown': 0, '00-70': 0, '70-80': 0, '80-90': 0, '90-100': 0 };
             }
-            if (isNoTrafficLink(l.congestion)) {
+            if (!l.congestion) {
+                wilayaData[wilaya]['no-report']++;
+            } else if (isNoTrafficLink(l.congestion)) {
                 wilayaData[wilaya]['no-traffic']++;
             } else {
-                const util = l.congestion ? (parseFloat(l.congestion.bwUtil) || 0) : 0;
+                const util = parseFloat(l.congestion.bwUtil);
+                if (!Number.isFinite(util) || util < 0) {
+                    wilayaData[wilaya].unknown++;
+                    return;
+                }
                 if (util < 70) wilayaData[wilaya]['00-70']++;
                 else if (util < 80) wilayaData[wilaya]['70-80']++;
                 else if (util < 90) wilayaData[wilaya]['80-90']++;
@@ -1210,12 +1223,14 @@ function renderWilayaCongestionChart(links) {
     const wilayaArray = Object.entries(wilayaData)
         .map(([wilaya, data]) => ({
             wilaya,
+            'no-report': data['no-report'],
             'no-traffic': data['no-traffic'],
+            unknown: data.unknown,
             '00-70': data['00-70'],
             '70-80': data['70-80'],
             '80-90': data['80-90'],
             '90-100': data['90-100'],
-            totalLinks: data['no-traffic'] + data['00-70'] + data['70-80'] + data['80-90'] + data['90-100'],
+            totalLinks: data['no-report'] + data['no-traffic'] + data.unknown + data['00-70'] + data['70-80'] + data['80-90'] + data['90-100'],
             totalCongested: data['70-80'] + data['80-90'] + data['90-100']
         }));
 
@@ -1248,7 +1263,9 @@ function renderWilayaCongestionChart(links) {
     }
 
     const labels = wilayaArray.map(w => w.wilaya);
+    const dataNoReport = wilayaArray.map(w => w['no-report']);
     const dataNoTraffic = wilayaArray.map(w => w['no-traffic']);
+    const dataUnknown = wilayaArray.map(w => w.unknown);
     const data00_70 = wilayaArray.map(w => w['00-70']);
     const data70_80 = wilayaArray.map(w => w['70-80']);
     const data80_90 = wilayaArray.map(w => w['80-90']);
@@ -1271,10 +1288,24 @@ function renderWilayaCongestionChart(links) {
             labels: labels,
             datasets: [
                 {
+                    label: 'No matching report',
+                    data: dataNoReport,
+                    backgroundColor: '#78909c',
+                    borderRadius: [4, 0, 0, 4],
+                    borderSkipped: false,
+                },
+                {
                     label: 'No Traffic',
                     data: dataNoTraffic,
                     backgroundColor: '#757575',
                     borderRadius: [4, 0, 0, 4],
+                    borderSkipped: false,
+                },
+                {
+                    label: 'Utilization unavailable',
+                    data: dataUnknown,
+                    backgroundColor: '#b0bec5',
+                    borderRadius: 0,
                     borderSkipped: false,
                 },
                 {
@@ -1329,9 +1360,6 @@ function renderWilayaCongestionChart(links) {
                         label: ctx => `${ctx.dataset.label}: ${ctx.parsed.x} links`
                     }
                 },
-                datalabels: {
-                    display: false
-                }
             },
             scales: {
                 x: {
@@ -1348,33 +1376,7 @@ function renderWilayaCongestionChart(links) {
                 }
             },
             animation: { duration: 600 },
-        },
-        plugins: [{
-            afterDatasetsDraw(chart) {
-                const { ctx, chartArea: { left, top, width, height }, scales: { x, y } } = chart;
-                ctx.font = '11px sans-serif';
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-
-                chart.data.datasets.forEach((dataset, datasetIndex) => {
-                    const meta = chart.getDatasetMeta(datasetIndex);
-                    meta.data.forEach((datapoint, index) => {
-                        if (datapoint.x === undefined || datapoint.x === 0) return;
-
-                        const value = dataset.data[index];
-                        if (value === 0) return;
-
-                        const xPos = (datapoint.x - x.min) / (x.max - x.min) * width + left;
-                        const yPos = (datapoint.y) * (height / chart.data.labels.length) + top + height / chart.data.labels.length / 2;
-
-                        ctx.fillStyle = isDark ? '#ffffff' : '#000000';
-                        ctx.globalBackhaul = 0.8;
-                        ctx.fillText(String(value), xPos, yPos);
-                        ctx.globalBackhaul = 1;
-                    });
-                });
-            }
-        }]
+        }
     });
 
     const card = $('wilayaChartCard');
@@ -1404,7 +1406,8 @@ function applyFiltersAndRender() {
     const sortVal = sortSelect.value;
     const mismatchOnly = mismatchFilter ? mismatchFilter.checked : false;
 
-    let filtered = mergedData;
+    populateWilayaChartVendorFilter();
+    let filtered = [...mergedData];
     // Apply search
     if (search) {
         filtered = filtered.filter(l =>
@@ -1432,12 +1435,13 @@ function applyFiltersAndRender() {
     // Apply congestion multi-select filter
     if (selectedCongestions.size > 0) {
         filtered = filtered.filter(l => {
-            const isNT = isNoTrafficLink(l.congestion);
-            if (selectedCongestions.has('No traffic recorded')) {
-                if (isNT) return true;
+            if (!l.congestion) {
+                return l.congestionStatus === 'No matching report'
+                    && selectedCongestions.has('No matching report');
             }
-            if (isNT) return false;
-            const rang = (l.congestion && l.congestion.rang) || '[00%-70%]';
+            const isNT = isNoTrafficLink(l.congestion);
+            if (isNT) return selectedCongestions.has('No traffic recorded');
+            const rang = l.congestion.rang || '';
             return selectedCongestions.has(rang);
         });
     }
@@ -1490,14 +1494,19 @@ function applyFiltersAndRender() {
                 'No traffic': -1,
                 '[No traffic]': -1,
                 'NA': -1,
+                'No matching report': 4,
                 '[00%-70%]': 0,
                 '[70%-80%]': 1,
                 '[80%-90%]': 2,
                 '[90%-100%]': 3
             };
             filtered.sort((a, b) => {
-                const aRang = isNoTrafficLink(a.congestion) ? 'No traffic recorded' : ((a.congestion && a.congestion.rang) || '[00%-70%]');
-                const bRang = isNoTrafficLink(b.congestion) ? 'No traffic recorded' : ((b.congestion && b.congestion.rang) || '[00%-70%]');
+                const aRang = !a.congestion && a.congestionStatus === 'No matching report'
+                    ? 'No matching report'
+                    : (isNoTrafficLink(a.congestion) ? 'No traffic recorded' : (a.congestion?.rang || ''));
+                const bRang = !b.congestion && b.congestionStatus === 'No matching report'
+                    ? 'No matching report'
+                    : (isNoTrafficLink(b.congestion) ? 'No traffic recorded' : (b.congestion?.rang || ''));
                 const aOrd = rangOrder[aRang] !== undefined ? rangOrder[aRang] : 99;
                 const bOrd = rangOrder[bRang] !== undefined ? rangOrder[bRang] : 99;
                 return aOrd - bOrd;
@@ -1552,11 +1561,23 @@ function updateFilterUI() {
     vendors.sort().forEach(vendor => {
         vendorFilter.innerHTML += `<option value="${vendor}" ${vendor === currentVendor ? 'selected' : ''}>${vendor}</option>`;
     });
+    if (wilayaChartVendorFilter) {
+        wilayaChartVendorFilter.value = vendors.includes(currentVendor) ? currentVendor : '';
+    }
 
     // Update frequency multi-select dropdown
     populateFreqFilter();
 
     // Wilaya dropdown is already populated, no need to update options
+}
+
+function populateWilayaChartVendorFilter() {
+    if (!wilayaChartVendorFilter) return;
+    const currentVendor = vendorFilter.value;
+    const vendors = [...new Set(mergedData.map(link => link.vendor || 'Huawei'))].sort();
+    wilayaChartVendorFilter.replaceChildren(new Option('All Vendors', ''));
+    vendors.forEach(vendor => wilayaChartVendorFilter.add(new Option(vendor, vendor)));
+    wilayaChartVendorFilter.value = vendors.includes(currentVendor) ? currentVendor : '';
 }
 
 // Helper to determine High/Low based on frequency comparison
@@ -1641,17 +1662,17 @@ function renderOtaPlan(plan) {
                 description = 'Associated / occupied';
             }
             const label = `${formatOtaFrequency(channel.low)} / ${formatOtaFrequency(channel.high)}`;
-            return `<span class="ota-capsule ota-level-${Math.min(layerIndex, 5)}${state}" title="${description}">${label}</span>`;
+            return `<span class="ota-capsule ota-level-${Math.min(layerIndex, 5)}${state}" title="${escapeGneText(description)}">${escapeGneText(label)}</span>`;
         }).join('');
         return `<div class="ota-layer">
-            <div class="ota-layer-label"><strong>${formatOtaFrequency(layer.cs)} MHz</strong><small>${layer.channels.length} channels</small></div>
+            <div class="ota-layer-label"><strong>${escapeGneText(formatOtaFrequency(layer.cs))} MHz</strong><small>${(layer.channels || []).length} channels</small></div>
             <div class="ota-capsules">${capsules}</div>
         </div>`;
     }).join('');
     return `<details class="ota-plan" open>
-        <summary><i class="fas fa-arrows-up-to-line"></i> OTA frequency layers <span>${plan.band} · current ${formatOtaFrequency(current.cs)} MHz</span></summary>
+        <summary><i class="fas fa-arrows-up-to-line"></i> OTA frequency layers <span>${escapeGneText(plan.band)} · current ${escapeGneText(formatOtaFrequency(current.cs))} MHz</span></summary>
         <div class="ota-plan-body">
-            <div class="ota-current">Used by this link: <strong>Source ${formatOtaFrequency(used.source)} · Sink ${formatOtaFrequency(used.sink)}</strong></div>
+            <div class="ota-current">Used by this link: <strong>Source ${escapeGneText(formatOtaFrequency(used.source))} · Sink ${escapeGneText(formatOtaFrequency(used.sink))}</strong></div>
             <div class="ota-legend">
                 <span><b class="legend-dot current-dot"></b> Current link</span>
                 <span><b class="legend-dot downgrade-dot"></b> Occupied + Downgradeable</span>
@@ -1665,8 +1686,8 @@ function renderOtaPlan(plan) {
 
 function renderOtaMismatch(mismatch) {
     if (!mismatch) return '';
-    const otaCs = mismatch.otaCs == null ? 'not found' : `${mismatch.otaCs} MHz`;
-    return `<div class="ota-mismatch"><i class="fas fa-triangle-exclamation"></i> MLR CS ${mismatch.mlrCs} MHz does not match OTA plan CS ${otaCs}</div>`;
+    const otaCs = mismatch.otaCs == null ? 'not found' : `${escapeGneText(mismatch.otaCs)} MHz`;
+    return `<div class="ota-mismatch"><i class="fas fa-triangle-exclamation"></i> MLR CS ${escapeGneText(mismatch.mlrCs)} MHz does not match OTA plan CS ${otaCs}</div>`;
 }
 
 function renderResults(items, totalCount) {
@@ -2521,8 +2542,8 @@ function createBackhaulUpgradeActionsMarkup(link, compact = false) {
     let softwareButton = '';
     if (hasSWPath) {
         if (atMax) {
-            const tooltip = `Max CS (${maxInfo?.currentCs || 'unknown'} MHz) and Max Modulation (${maxInfo?.currentMod || 'unknown'}) reached. Hardware upgrade recommended.`;
-            softwareButton = `<button type="button" class="backhaul-link-upgrade-btn backhaul-link-upgrade-sw backhaul-link-upgrade-disabled" data-backhaul-upgrade="software" disabled title="${tooltip}">${compact ? '<i class="fas fa-sliders"></i>' : 'SW upgrade <span class="backhaul-link-upgrade-mark" aria-hidden="true">&#9670;</span>'}</button>`;
+        const tooltip = escapeGneText(`Max CS (${maxInfo?.currentCs || 'unknown'} MHz) and Max Modulation (${maxInfo?.currentMod || 'unknown'}) reached. Hardware upgrade recommended.`);
+        softwareButton = `<button type="button" class="backhaul-link-upgrade-btn backhaul-link-upgrade-sw backhaul-link-upgrade-disabled" data-backhaul-upgrade="software" disabled title="${tooltip}">${compact ? '<i class="fas fa-sliders"></i>' : 'SW upgrade <span class="backhaul-link-upgrade-mark" aria-hidden="true">&#9670;</span>'}</button>`;
         } else {
             softwareButton = `<button type="button" class="backhaul-link-upgrade-btn backhaul-link-upgrade-sw" data-backhaul-upgrade="software" title="Open the software upgrade planner for this link">${compact ? '<i class="fas fa-sliders"></i>' : 'SW upgrade <span class="backhaul-link-upgrade-mark" aria-hidden="true">&#9670;</span>'}</button>`;
         }
@@ -2552,7 +2573,7 @@ function renderCards(items) {
 
     items.forEach(l => {
         const freqInfo = getFreqDisplay(l.freqKey);
-        const freqBadge = `<span class="freq-badge ${freqInfo.cls}">${freqInfo.label}</span>`;
+        const freqBadge = `<span class="freq-badge ${freqInfo.cls}">${escapeGneText(freqInfo.label)}</span>`;
         const mismatchBadge = l.freqMismatch ? ' <span class="mismatch-icon" title="Freq mismatch!">⚠</span>' : '';
         const levelStr = l.level !== null ? l.level.toFixed(1) + ' Mbit/s' : (l.levelRaw || '—');
         const typeBadgeClass = l.type === 'PLA' ? 'pla' : 'port';
@@ -2582,8 +2603,8 @@ function renderCards(items) {
 
         // Build station display with High/Low indicator
         const stationLabels = getStationLabels(srcStation, skStation, highLow);
-        const srcStationText = stationLabels.sourceLabel;
-        const skStationText = stationLabels.sinkLabel;
+        const srcStationText = escapeGneText(stationLabels.sourceLabel);
+        const skStationText = escapeGneText(stationLabels.sinkLabel);
         const srcStationDisplay = srcIsHigh ?
             `<span class="station-high">${srcStationText}</span>` :
             (skIsHigh ? `<span class="station-low">${srcStationText}</span>` : srcStationText);
@@ -2596,29 +2617,33 @@ function renderCards(items) {
         if (l.congestion) {
             const noTraffic = isNoTrafficLink(l.congestion);
             const util = parseFloat(l.congestion.bwUtil);
-            let utilClass = 'util-low';
+            let utilClass = 'util-na';
             if (noTraffic) {
                 utilClass = 'util-na';
-            } else if (util >= 90) {
+            } else if (Number.isFinite(util) && util >= 90) {
                 utilClass = 'util-critical';
-            } else if (util >= 80) {
+            } else if (Number.isFinite(util) && util >= 80) {
                 utilClass = 'util-high';
-            } else if (util >= 70) {
+            } else if (Number.isFinite(util) && util >= 70) {
                 utilClass = 'util-mid';
+            } else if (Number.isFinite(util)) {
+                utilClass = 'util-low';
             }
 
-            const bwUtilStr = noTraffic && (l.congestion.bwUtil === 'NA' || l.congestion.bwUtil === 'N/A' || isNaN(util)) ? 'NA' : `${l.congestion.bwUtil}%`;
+            const bwUtilStr = noTraffic ? 'NA' : (Number.isFinite(util) ? `${l.congestion.bwUtil}%` : '');
             const throughputStr = noTraffic && (l.congestion.bwKbps === 'NA' || l.congestion.bwKbps === 'N/A' || isNaN(parseFloat(l.congestion.bwKbps))) ? 'NA'
                 : (hasAvailableValue(l.congestion.throughputMbps) ? `${l.congestion.throughputMbps} Mbps`
                     : (hasAvailableValue(l.congestion.bwKbps) ? `${l.congestion.bwKbps} kbps` : ''));
-            const dropStr = noTraffic && (l.congestion.drop === 'NA' || l.congestion.drop === 'N/A' || isNaN(parseFloat(l.congestion.drop))) ? 'NA' : `${l.congestion.drop}%`;
+            const dropValue = parseFloat(l.congestion.drop);
+            const dropStr = noTraffic ? 'NA' : (Number.isFinite(dropValue) ? `${l.congestion.drop}%` : '');
             const rangStr = noTraffic ? (l.congestion.rang || 'No traffic recorded') : (l.congestion.rang || '—');
 
             congestionHtml = `
-                ${hasAvailableValue(bwUtilStr) ? `<span class="${utilClass}"><i class="fas fa-arrow-up"></i> ${bwUtilStr}</span>` : ''}
-                ${hasAvailableValue(throughputStr) ? `<span><i class="fas fa-tachometer-alt"></i> ${throughputStr}</span>` : ''}
-                ${hasAvailableValue(dropStr) ? `<span><i class="fas fa-exclamation-circle"></i> ${dropStr}</span>` : ''}
-                ${hasAvailableValue(rangStr) ? `<span class="${utilClass}">${rangStr}</span>` : ''}
+                ${hasAvailableValue(bwUtilStr) ? `<span class="${utilClass}"><i class="fas fa-arrow-up"></i> ${escapeGneText(bwUtilStr)}</span>` : ''}
+                ${!noTraffic && !Number.isFinite(util) ? '<span class="util-na">Utilization unavailable</span>' : ''}
+                ${hasAvailableValue(throughputStr) ? `<span><i class="fas fa-tachometer-alt"></i> ${escapeGneText(throughputStr)}</span>` : ''}
+                ${hasAvailableValue(dropStr) ? `<span><i class="fas fa-exclamation-circle"></i> ${escapeGneText(dropStr)}</span>` : ''}
+                ${hasAvailableValue(rangStr) ? `<span class="${utilClass}">${escapeGneText(rangStr)}</span>` : ''}
             `;
         }
 
@@ -2628,7 +2653,7 @@ function renderCards(items) {
         card.className = 'link-card';
         card.innerHTML = `
             <div class="card-header">
-                <span class="link-name">${l.linkName} <small class="vendor-badge ${vendorBadgeClass}">${vendorName}</small> ${mismatchBadge}${createBackhaulUpgradeActionsMarkup(l, true)}</span>
+                <span class="link-name">${escapeGneText(l.linkName)} <small class="vendor-badge ${vendorBadgeClass}">${escapeGneText(vendorName)}</small> ${mismatchBadge}${createBackhaulUpgradeActionsMarkup(l, true)}</span>
                 ${freqBadge}
                 ${createCopyActionsMarkup(`link ${l.linkName || ''}`)}
             </div>
@@ -2647,10 +2672,11 @@ function renderCards(items) {
             ${renderOtaMismatch(l.otaMismatch)}
             ${renderOtaPlan(l.otaPlan)}
             <div class="card-footer">
-                <span class="type-badge ${typeBadgeClass}"><i class="fas ${l.type === 'PLA' ? 'fa-link' : 'fa-plug'}"></i> ${l.type}</span>
-                ${hasAvailableValue(l.plaId) ? `<span class="pla-id"><i class="fas fa-hashtag"></i> ${l.plaId}</span>` : ''}
-                ${hasAvailableValue(radioStr) ? `<span class="radio-mode"><i class="fas fa-wave-square"></i> ${radioStr}</span>` : ''}
+                <span class="type-badge ${typeBadgeClass}"><i class="fas ${l.type === 'PLA' ? 'fa-link' : 'fa-plug'}"></i> ${escapeGneText(l.type)}</span>
+                ${hasAvailableValue(l.plaId) ? `<span class="pla-id"><i class="fas fa-hashtag"></i> ${escapeGneText(l.plaId)}</span>` : ''}
+                ${hasAvailableValue(radioStr) ? `<span class="radio-mode"><i class="fas fa-wave-square"></i> ${escapeGneText(radioStr)}</span>` : ''}
                 ${l.congestion && congestionHtml.trim() ? `<div class="congestion-info">${congestionHtml}</div>` : ''}
+                ${!l.congestion && l.congestionStatus === 'No matching report' ? '<div class="congestion-info"><span class="util-na">No matching congestion report</span></div>' : ''}
             </div>
         `;
         attachCopyActions(card, () => getLinkDisplayReport(card, `Link: ${l.linkName || 'Microwave link'}`), 'Link data');
@@ -2667,7 +2693,8 @@ function hasAvailableValue(value) {
 
 function detailField(label, value, valueIsHtml = false, extraClass = '', valueClass = '') {
     if (!hasAvailableValue(value)) return '';
-    return `<div class="field ${extraClass}"><span class="label">${label}</span><span class="value ${valueClass}">${valueIsHtml ? value : value}</span></div>`;
+    const safeValue = valueIsHtml ? value : escapeGneText(value);
+    return `<div class="field ${escapeGneText(extraClass)}"><span class="label">${escapeGneText(label)}</span><span class="value ${escapeGneText(valueClass)}">${safeValue}</span></div>`;
 }
 
 function renderFrequencyValue(value, predicted, tableMode = false) {
@@ -2684,104 +2711,14 @@ function detailPair(firstLabel, firstValue, secondLabel, secondValue, firstIsHtm
     return `<div class="field-pair">${first}${second}</div>`;
 }
 
-function buildTableDetailsHtml(l, radioStr, txStr, rxStr, srcFreqMHz, skFreqMHz) {
-    const srcStation = l.srcStation || '—';
-    const skStation = l.skStation || '—';
-    const highLow = getHighLowInfo(srcFreqMHz, skFreqMHz);
-    const stationLabels = getStationLabels(srcStation, skStation, highLow);
-    const plaDetails = [detailField('PLA ID:', l.plaId), detailField('Source PLA ID:', l.srcPLAId), detailField('Sink PLA ID:', l.skPLAId), detailField('Source PLA Type:', l.srcPLAType), detailField('Sink PLA Type:', l.skPLAType)].join('');
-    return `<div class="table-details-inner"><div class="table-details-endpoints"><section class="table-endpoint"><h4>Source</h4><div class="table-details-grid">${detailField('NE:', l.srcNE)}${detailField('Board:', l.srcBoard)}${detailField('Station:', stationLabels.sourceLabel)}${detailField('Frequency (MHz):', renderFrequencyValue(srcFreqMHz, l.srcFreqPredicted, true), true)}${detailField('Equipment:', l.srcEquip)}${detailField('Tx Power:', txStr)}</div></section><section class="table-endpoint"><h4>Sink</h4><div class="table-details-grid">${detailField('NE:', l.sinkNE)}${detailField('Board:', l.sinkBoard)}${detailField('Station:', stationLabels.sinkLabel)}${detailField('Frequency (MHz):', renderFrequencyValue(skFreqMHz, l.skFreqPredicted, true), true)}${detailField('Equipment:', l.skEquip)}${detailField('Rx Power:', rxStr)}</div></section></div><div class="table-details-grid table-details-extra">${detailField('Radio Mode:', radioStr)}${plaDetails}</div>${renderOtaMismatch(l.otaMismatch)}${renderOtaPlan(l.otaPlan)}</div>`;
-}
-
 function renderTable(items) {
-    const body = linksTableBody || document.querySelector('#linksTable tbody');
-    if (!body) {
-        console.error('Link table body is missing from the page');
+    window.linkTableItems = items;
+    if (window.MwLinkTable && typeof window.MwLinkTable.setRows === 'function') {
+        window.MwLinkTable.setRows(items);
         return;
     }
-    if (tableWrap) tableWrap.classList.remove('hidden');
-    cardGrid.classList.add('hidden');
-    if (window.bootstrap && window.bootstrap.Tooltip) {
-        body.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(element => {
-            window.bootstrap.Tooltip.getInstance(element)?.dispose();
-        });
-    }
-    body.innerHTML = '';
-
-    items.forEach(l => {
-        const freqInfo = getFreqDisplay(l.freqKey);
-        const interferenceReasons = [
-            l.freqMismatch ? 'Frequency mismatch' : '',
-            l.otaMismatch ? `Channel spacing mismatch (MLR ${l.otaMismatch.mlrCs} MHz, OTA ${l.otaMismatch.otaCs == null ? 'not found' : `${l.otaMismatch.otaCs} MHz`})` : ''
-        ].filter(Boolean);
-        const frequencyNotes = [
-            ...interferenceReasons,
-            l.srcFreqPredicted ? 'Source frequency is predicted; not found in the MLR' : '',
-            l.skFreqPredicted ? 'Sink frequency is predicted; not found in the MLR' : ''
-        ].filter(Boolean);
-        const frequencyClass = interferenceReasons.length ? 'has-interference' : '';
-        const frequencyTitle = frequencyNotes.length
-            ? frequencyNotes.join('; ')
-            : 'No frequency or channel-spacing mismatch flagged';
-        const radio = l.srcRadio && l.srcRadio.mod
-            ? `${l.srcRadio.e1 || ''}E1, ${l.srcRadio.bw || ''}MHz, ${l.srcRadio.mod}`
-            : (l.nokiaModulation ? `${l.srcRadio?.bw || ''}MHz ${l.nokiaModulation}` : '\u2014');
-        const tx = l.srcTx != null ? `${Number(l.srcTx).toFixed(1)} dBm` : '\u2014';
-        const rx = l.srcRx != null ? `${Number(l.srcRx).toFixed(1)} dBm` : '\u2014';
-        const srcFreq = l.srcFreqMHz || '\u2014';
-        const sinkFreq = l.skFreqMHz || '\u2014';
-        const capacity = l.level != null ? `${Number(l.level).toFixed(1)} Mbit/s` : (l.levelRaw || '\u2014');
-        const congestion = l.congestion || null;
-        const noTraffic = congestion ? isNoTrafficLink(congestion) : false;
-        const util = congestion ? (noTraffic ? 'NA' : `${congestion.bwUtil ?? '\u2014'}%`) : '\u2014';
-        const utilClass = congestion ? (noTraffic ? 'util-na' : getGneUtilizationClass(congestion.bwUtil)) : '';
-        const drop = congestion ? (noTraffic ? 'NA' : `${congestion.drop ?? '\u2014'}%`) : '\u2014';
-        const rang = congestion ? (noTraffic ? (congestion.rang || 'No traffic') : (congestion.rang || '\u2014')) : '\u2014';
-        const row = document.createElement('tr');
-        row.className = 'link-table-row';
-        row.innerHTML = `<td class="td-expand"><button type="button" class="table-expand-btn" title="Show link details" aria-expanded="false"><i class="fas fa-chevron-right"></i></button></td>
-            <td class="td-link-name"><div class="link-name-cell"><strong>${escapeGneText(l.linkName || '')}</strong></div></td>
-            <td><span class="vendor-badge ${l.vendor === 'Nokia' ? 'vendor-nokia' : 'vendor-huawei'}">${escapeGneText(l.vendor || 'Huawei')}</span></td>
-            <td>${escapeGneText(l.wilaya || '')}</td>
-            <td><span class="freq-badge ${freqInfo.cls}">${escapeGneText(freqInfo.label)}</span></td>
-            <td class="td-frequency ${frequencyClass}" title="${escapeGneText(frequencyTitle)}" data-bs-toggle="tooltip" data-bs-title="${escapeGneText(frequencyTitle)}" data-bs-placement="top"><small>${renderFrequencyValue(srcFreq, l.srcFreqPredicted, true)} / ${renderFrequencyValue(sinkFreq, l.skFreqPredicted, true)}</small></td>
-            <td><span class="prot-badge">${escapeGneText(l.protection || '1+0')}</span></td>
-            <td><span class="type-badge ${l.type === 'PLA' ? 'pla' : 'port'}">${escapeGneText(l.type || '')}</span></td>
-            <td>${escapeGneText(capacity)}</td>
-            <td class="td-power"><span class="power-reading">Tx: ${escapeGneText(tx)}</span><span class="power-reading rx-power ${l.srcRx == null ? 'rsl-na' : getGneRslClass(l.srcRx, l.srcRx)}">Rx: ${escapeGneText(rx)}</span></td>
-            <td class="td-radio">${escapeGneText(radio)}</td>
-            <td><span class="${utilClass}">${escapeGneText(util)}</span></td>
-            <td>${escapeGneText(drop)}</td>
-            <td>${escapeGneText(rang)}</td>
-            <td class="td-backhaul">${createBackhaulUpgradeActionsMarkup(l, true)}</td>
-            <td class="td-copy">${createCopyActionsMarkup(`link ${l.linkName || ''}`)}</td>`;
-        const details = document.createElement('tr');
-        details.className = 'table-details-row hidden';
-        details.innerHTML = '<td colspan="16"></td>';
-        attachCopyActions(row, () => getLinkDisplayReport(row, `Link: ${l.linkName || 'Microwave link'}`), 'Link data');
-        attachBackhaulUpgradeActions(row, l);
-        row.querySelector('.table-expand-btn').addEventListener('click', event => {
-            const button = event.currentTarget;
-            const expanded = !details.classList.contains('hidden');
-            if (!expanded && !details.dataset.rendered) {
-                try {
-                    details.firstElementChild.innerHTML = buildTableDetailsHtml(l, radio, tx, rx, srcFreq, sinkFreq);
-                } catch (error) {
-                    console.error('Could not render expanded link details', error);
-                    details.firstElementChild.textContent = 'Additional link details are unavailable.';
-                }
-                details.dataset.rendered = 'true';
-            }
-            details.classList.toggle('hidden', expanded);
-            button.classList.toggle('expanded', !expanded);
-            button.setAttribute('aria-expanded', String(!expanded));
-        });
-        body.appendChild(row);
-        body.appendChild(details);
-        if (window.bootstrap && window.bootstrap.Tooltip) {
-            window.bootstrap.Tooltip.getOrCreateInstance(row.querySelector('.td-frequency'), { container: 'body' });
-        }
-    });
+    console.error('Vue link table is not available; verify the Vue CDN connection.');
+    showToast('The table framework did not load. Check your internet connection and refresh.', 'error');
 }
 
 function renderPagination(totalPages) {
@@ -3070,10 +3007,12 @@ function uploadGneWorkbook(file, persist = true) {
             status.textContent = `${file.name} · ${gnes.length.toLocaleString()} in-service GNEs`;
             const gneUploadLabel = $('gneUploadLabel');
             if (gneUploadLabel) gneUploadLabel.textContent = `GNE loaded — ${gnes.length.toLocaleString()} GNEs`;
-            populateGneInventoryFilters();
-            refreshGneSiteOptions();
-            renderGneRoutes();
-            if (gneExplorerState.siteCode) fetchGneRoutes(gneExplorerState.siteCode);
+            if (!isRestoringSavedFiles) {
+                populateGneInventoryFilters();
+                refreshGneSiteOptions();
+                renderGneRoutes();
+                if (gneExplorerState.siteCode) fetchGneRoutes(gneExplorerState.siteCode);
+            }
         })
         .catch(error => {
             status.textContent = 'Workbook could not be loaded';
@@ -3422,6 +3361,7 @@ function exportData() {
     try {
         const columns = [
             ['linkName', 'Link Name'], ['vendor', 'Vendor'], ['wilaya', 'Wilaya'], ['protection', 'Protection'],
+            ['congestionStatus', 'Congestion Record Status'],
             ['srcNE', 'Source NE'], ['srcBoard', 'Source Board'], ['sinkNE', 'Sink NE'], ['sinkBoard', 'Sink Board'],
             ['level', 'Level (Mbit/s)'], ['levelRaw', 'Level Raw'], ['srcFreq', 'Source Frequency (GHz)'],
             ['skFreq', 'Sink Frequency (GHz)'], ['freqKey', 'Frequency Band'], ['freqMismatch', 'Frequency Mismatch'],
@@ -3756,6 +3696,8 @@ if (wilayaChartClearAllBtn) wilayaChartClearAllBtn.addEventListener('click', cle
 if (wilayaChartResetBtn) {
     wilayaChartResetBtn.addEventListener('click', () => {
         syncRegionFilters('');
+        if (wilayaChartVendorFilter) wilayaChartVendorFilter.value = '';
+        vendorFilter.value = '';
         selectedWilayas.clear();
         if (wilayaSearchInput) wilayaSearchInput.value = '';
         if (wilayaChartSearchInput) wilayaChartSearchInput.value = '';
@@ -3918,7 +3860,18 @@ regionChartFilter.addEventListener('change', () => {
     currentPage = 1;
     applyFiltersAndRender();
 });
-vendorFilter.addEventListener('change', () => { currentPage = 1; applyFiltersAndRender(); });
+if (wilayaChartVendorFilter) {
+    wilayaChartVendorFilter.addEventListener('change', () => {
+        vendorFilter.value = wilayaChartVendorFilter.value;
+        currentPage = 1;
+        applyFiltersAndRender();
+    });
+}
+vendorFilter.addEventListener('change', () => {
+    if (wilayaChartVendorFilter) wilayaChartVendorFilter.value = vendorFilter.value;
+    currentPage = 1;
+    applyFiltersAndRender();
+});
 typeFilter.addEventListener('change', () => { currentPage = 1; applyFiltersAndRender(); });
 const mismatchFilter = $('mismatchFilter');
 if (mismatchFilter) {
@@ -3931,7 +3884,7 @@ const wilayaSortSelect = $('wilayaSortSelect');
 if (wilayaSortSelect) {
     wilayaSortSelect.addEventListener('change', (e) => {
         wilayaChartSortMode = e.target.value;
-        renderWilayaCongestionChart(filteredData.length > 0 ? filteredData : mergedData);
+        renderWilayaCongestionChart(filteredData);
     });
 }
 
@@ -3945,7 +3898,7 @@ if (wilayaScaleToggleBtn) {
         if (wilayaScaleLabel) {
             wilayaScaleLabel.textContent = wilayaChartScaleMode === 'logarithmic' ? 'Log Scale' : 'Linear Scale';
         }
-        renderWilayaCongestionChart(filteredData.length > 0 ? filteredData : mergedData);
+        renderWilayaCongestionChart(filteredData);
     });
 }
 
@@ -3953,6 +3906,7 @@ function resetAllFilters() {
     searchInput.value = '';
     regionFilter.value = '';
     regionChartFilter.value = '';
+    if (wilayaChartVendorFilter) wilayaChartVendorFilter.value = '';
     selectedWilayas.clear();
     if (wilayaSearchInput) wilayaSearchInput.value = '';
     if (wilayaChartSearchInput) wilayaChartSearchInput.value = '';

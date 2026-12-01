@@ -50,6 +50,7 @@
     const $backhaul = id => document.getElementById(id);
     const frequencyPlan = [];
     let softwareCandidates = [];
+    let softwareRecommendations = [];
 
     function backhaulEscape(value) {
         return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -121,6 +122,52 @@
         if (value === null || value === undefined || String(value).trim() === '') return null;
         const number = Number(value);
         return Number.isFinite(number) ? number : null;
+    }
+
+    function updatePlannerSteps(flow, completed, activeIndex, labels) {
+        document.querySelectorAll(`[data-backhaul-flow-step="${flow}"]`).forEach((step, index) => {
+            step.classList.toggle('is-complete', Boolean(completed[index]));
+            step.classList.toggle('is-current', index === activeIndex);
+            if (index === activeIndex) step.setAttribute('aria-current', 'step');
+            else step.removeAttribute('aria-current');
+            const state = step.querySelector('.backhaul-planner-state');
+            if (state) state.textContent = labels[index];
+        });
+    }
+
+    function renderPlannerProgress() {
+        const distance = numericValue($backhaul('backhaulDistance')?.value);
+        const capacity = numericValue($backhaul('backhaulCapacity')?.value);
+        const pathReady = distance !== null && distance > 0 && capacity !== null && capacity > 0;
+        const designBand = selectedBand();
+        const designRadioReady = Boolean(
+            designBand
+            && $backhaul('backhaulCs').value
+            && $backhaul('backhaulChannel').value
+            && $backhaul('backhaulEquipment').value
+            && $backhaul('backhaulModulation').value
+            && ($backhaul('backhaulVendor').value !== 'Huawei' || $backhaul('backhaulBoard').value)
+            && ($backhaul('backhaulNokiaMode').disabled || $backhaul('backhaulNokiaMode').value)
+        );
+        updatePlannerSteps('design', [pathReady, designRadioReady, false],
+            pathReady ? (designRadioReady ? 2 : 1) : 0,
+            [pathReady ? 'Ready' : 'Required', designRadioReady ? 'Ready' : (pathReady ? 'Next' : 'Waiting'),
+                pathReady && designRadioReady ? 'Ready to review' : 'Pending']);
+
+        const hardwareLink = selectedHwLink();
+        const hardwareVendor = $backhaul('backhaulHwVendor').value;
+        const hardwareRadioReady = Boolean(hardwareLink
+            && $backhaul('backhaulHwEquipment').value
+            && $backhaul('backhaulHwBand').value
+            && $backhaul('backhaulHwCs').value
+            && $backhaul('backhaulHwChannel').value
+            && $backhaul('backhaulHwModulation').value
+            && (hardwareVendor !== 'Huawei' || $backhaul('backhaulHwBoard').value)
+            && ($backhaul('backhaulHwNokiaMode').disabled || $backhaul('backhaulHwNokiaMode').value));
+        updatePlannerSteps('hardware', [Boolean(hardwareLink), hardwareRadioReady, false],
+            !hardwareLink ? 0 : (hardwareRadioReady ? 2 : 1),
+            [hardwareLink ? 'Link loaded' : 'Required', hardwareRadioReady ? 'Proposal ready' : (hardwareLink ? 'Next' : 'Waiting'),
+                hardwareRadioReady ? 'Ready to review' : 'Pending']);
     }
 
     function softwareLinkKey(link) {
@@ -256,8 +303,8 @@
             let pick = { cs: spacings[spacings.length - 1], est: null, meets: false };
             for (const cs of spacings) {
                 const est = ENG.estimateCapacity({ csMHz: cs, modulation: ctx.modulation, config: ctx.config, odu: ctx.odu, vendor: ctx.vendor, model: ctx.model });
-                const value = est?.aggregateTheoretical ?? est?.perCarrierTheoretical ?? null;
-                pick = { cs, est, meets: value != null && value >= requiredCapacity };
+                const meets = ENG.meetsPlanningCapacity(est, requiredCapacity);
+                pick = { cs, est, meets };
                 if (pick.meets) break;
             }
             return { ...pick, spacings, capacityDriven: true };
@@ -360,10 +407,12 @@
         const statusBadge = status => status
             ? ` <span class="backhaul-status backhaul-status-${String(status).toLowerCase()}">${backhaulEscape(status)}</span>` : '';
         const capacityText = row => {
-            const value = row.est?.aggregateTheoretical ?? row.est?.perCarrierTheoretical;
-            if (value == null) return '';
+            const planning = row.est?.planning;
+            if (planning == null) return '';
+            const theoretical = row.est?.aggregateTheoretical ?? row.est?.perCarrierTheoretical;
             const meets = row.meets === true ? ' · meets demand' : row.meets === false ? ' · below demand' : '';
-            return ` · est. ~${value} Mbit/s theoretical${meets}`;
+            const theoreticalText = theoretical == null ? '' : ` · theoretical ~${theoretical} Mbit/s`;
+            return ` · planning ~${planning} Mbit/s${theoreticalText}${meets}`;
         };
         const csBasis = row => row.capacityDriven
             ? 'smallest CS meeting the capacity target'
@@ -747,6 +796,7 @@
             <ul>${recommendations.map(item => `<li>${backhaulEscape(item)}</li>`).join('')}</ul>`;
         renderSiteFrequencies();
         renderDesignReport();
+        renderPlannerProgress();
     }
 
     function renderSdbPlan() {
@@ -1075,7 +1125,7 @@
     function modulationCapacityRank(mode) {
         const text = String(mode || '');
         const qam = text.match(/(\d+)\s*QAM/i);
-        if (!qam) return 0;
+        if (!qam) return ENG ? Number(ENG.modulationOrder(text)?.order) || 0 : 0;
         const order = Number(qam[1]);
         if (!Number.isFinite(order)) return 0;
         return order * 10 + (/light|qam[\s-]*l\b/i.test(text) ? 1 : 0);
@@ -1130,7 +1180,9 @@
         channelSelect.disabled = true;
         $backhaul('backhaulSoftwareAlerts').replaceChildren();
         fillModulations(link);
+        softwareRecommendations = [];
         if (!link) {
+            renderSoftwareRecommendation(null);
             renderUpgradeConfigs();
             return;
         }
@@ -1141,6 +1193,7 @@
             const channels = (layer.channels || []).filter(channel => channel.isCurrent || channel.isUpgrade);
             return channels.length ? [{ cs: layer.cs, channels }] : [];
         });
+        renderSoftwareRecommendation(link);
         const uniqueCs = [...new Set(softwareCandidates.map(candidate => String(candidate.cs)))];
         setOptions(csSelect, uniqueCs.map(cs => ({ value: cs, label: `${cs} MHz${csStatusSuffix(link, cs)}` })), uniqueCs.length ? 'Select channel spacing' : 'No compatible OTA CS in plan');
         const currentCs = link.otaPlan?.current?.cs || link.srcRadio?.bw || link.skRadio?.bw;
@@ -1155,6 +1208,115 @@
         }
         renderSoftwareChannels();
         renderSoftwareOtaLayers(link);
+    }
+
+    function findSoftwareRecommendations(link) {
+        if (!link) return [];
+        const currentCs = numericValue(link.otaPlan?.current?.cs)
+            ?? numericValue(link.srcRadio?.bw)
+            ?? numericValue(link.skRadio?.bw);
+        if (currentCs === null) return [];
+
+        const currentModulationRank = modulationCapacityRank(currentSoftwareModulation(link));
+        const modulationOptions = [...$backhaul('backhaulSoftwareMod').options]
+            .filter(option => option.value)
+            .map(option => option.value);
+        const profiles = [];
+
+        softwareCandidates.forEach(candidate => {
+            const cs = numericValue(candidate.cs);
+            if (cs === null) return;
+            const isWiderChannel = cs > currentCs;
+            modulationOptions.forEach(modulation => {
+                const isHigherModulation = modulationCapacityRank(modulation) > currentModulationRank;
+                if (!isWiderChannel && !isHigherModulation) return;
+
+                const equipmentCheck = linkConfigCheck(link, { cs: String(cs), modulation });
+                if (equipmentCheck?.status === 'RED') return;
+
+                const channelIndex = candidate.channels.findIndex(channel => {
+                    if (isWiderChannel ? !channel.isUpgrade : !channel.isCurrent) return false;
+                    return channel.isCurrent || softwareFrequencyConflicts(link, channel).length === 0;
+                });
+                if (channelIndex < 0) return;
+
+                profiles.push({
+                    cs: String(cs),
+                    channelIndex,
+                    channel: candidate.channels[channelIndex],
+                    modulation,
+                    equipmentStatus: equipmentCheck?.status || 'UNKNOWN',
+                    score: cs * Math.max(modulationCapacityRank(modulation), 1),
+                });
+            });
+        });
+
+        const seen = new Set();
+        return profiles
+            .sort((first, second) => second.score - first.score)
+            .filter(profile => {
+                const key = `${profile.cs}:${profile.modulation}`;
+                if (seen.has(key)) return false;
+                seen.add(key);
+                return true;
+            })
+            .slice(0, 3);
+    }
+
+    function renderSoftwareRecommendation(link) {
+        const container = $backhaul('backhaulSoftwareRecommendation');
+        if (!container) return;
+        container.classList.toggle('hidden', !link);
+        if (!link) {
+            container.replaceChildren();
+            return;
+        }
+
+        softwareRecommendations = findSoftwareRecommendations(link);
+        if (!softwareRecommendations.length) {
+            container.innerHTML = `<div class="backhaul-software-rec-empty">
+                <span class="backhaul-software-rec-icon"><i class="fas fa-circle-info" aria-hidden="true"></i></span>
+                <div><p class="eyebrow">NO PROFILE TO SUGGEST</p><strong>More verified link data is needed</strong>
+                <p>Check that the link has a parsed OTA upgrade layer and a reported modulation. Known frequency conflicts and configurations explicitly marked unsupported are excluded.</p></div>
+            </div>`;
+            return;
+        }
+
+        const profiles = softwareRecommendations.map((profile, index) => {
+            const statusLabel = profile.equipmentStatus === 'GREEN' ? 'Equipment checks consistent' : 'Vendor verification needed';
+            const frequency = `${profile.channel.low} / ${profile.channel.high} MHz`;
+            return `<article class="backhaul-software-rec-card${index === 0 ? ' recommended' : ''}">
+                <div class="backhaul-software-rec-top"><span class="backhaul-software-rec-rank">${index === 0 ? 'Top candidate' : `Option ${index + 1}`}</span><span class="backhaul-software-rec-status">${backhaulEscape(statusLabel)}</span></div>
+                <div class="backhaul-software-rec-values"><span>${backhaulEscape(profile.cs)} MHz CS</span><span>${backhaulEscape(profile.modulation)}</span><span>${backhaulEscape(frequency)}</span></div>
+                <small>${index === 0 ? 'Highest-ranked profile in the current OTA and equipment data.' : 'Alternative available profile.'}</small>
+                <button type="button" class="btn btn-outline backhaul-software-rec-apply" data-software-recommendation-index="${index}"><i class="fas fa-check" aria-hidden="true"></i> Use this profile</button>
+            </article>`;
+        }).join('');
+
+        container.innerHTML = `<div class="backhaul-software-rec-heading">
+            <span class="backhaul-software-rec-icon"><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i></span>
+            <div><p class="eyebrow">STEP 2 · REVIEW SUGGESTIONS</p><h4>Recommended configuration profiles</h4>
+            <p>Ranked by channel spacing and modulation observed in the loaded inventory. Review a candidate before selecting it.</p></div>
+        </div>
+        <div class="backhaul-software-rec-list">${profiles}</div>
+        <p class="backhaul-software-rec-caveat"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+            These are capacity-seeking radio settings, not firmware releases or deployment approval. The installed software version, licenses and field RF margin are not established by this inventory.
+            Check <a href="https://support.huawei.com/enterprise/en/transmission-network/rtn-xmc-pid-16321" target="_blank" rel="noopener noreferrer">Huawei RTN XMC guidance</a> or the
+            <a href="https://documentation.nokia.com/nsp/26-4/Wavence_Device_Support_Guide/Wavence_Device_Support_Guide_Issue_1.pdf" target="_blank" rel="noopener noreferrer">Nokia Wavence support guide</a>, then validate in Pathloss.</p>`;
+    }
+
+    function applySoftwareRecommendation(event) {
+        const button = event.target.closest('[data-software-recommendation-index]');
+        if (!button) return;
+        const profile = softwareRecommendations[Number(button.dataset.softwareRecommendationIndex)];
+        if (!profile) return;
+
+        $backhaul('backhaulSoftwareCs').value = profile.cs;
+        renderSoftwareChannels(true);
+        $backhaul('backhaulSoftwareChannel').value = String(profile.channelIndex);
+        $backhaul('backhaulSoftwareMod').value = profile.modulation;
+        renderUpgradeConfigs();
+        showToast('Candidate selected. Complete vendor and RF validation before deployment.', 'success');
     }
 
     function renderSoftwareChannels(resetSelection = false) {
@@ -1497,10 +1659,24 @@
         if (!select) return;
         const previous = select.value;
         const links = backhaulLinks();
-        setOptions(select, links.map((link, index) => ({
+        const query = $backhaul('backhaulHwSearch')?.value.trim().toLowerCase() || '';
+        const matches = links.map((link, index) => ({ link, index })).filter(({ link }) => [
+            link.linkName, link.subLinkName, link.srcNE, link.sinkNE, link.vendor, link.freqKey,
+        ].some(value => String(value || '').toLowerCase().includes(query)));
+        const selectedIndex = previous === '' ? -1 : Number(previous);
+        const selectedLink = Number.isInteger(selectedIndex) ? links[selectedIndex] : null;
+        const selectedOutsideFilter = Boolean(selectedLink && !matches.some(item => item.index === selectedIndex));
+        const visibleLinks = selectedOutsideFilter
+            ? [{ link: selectedLink, index: selectedIndex }, ...matches]
+            : matches;
+        setOptions(select, visibleLinks.map(({ link, index }) => ({
             value: String(index),
-            label: `${link.linkName || `Link ${index + 1}`} · ${link.vendor || 'Unknown'} · ${link.srcNE || '?'} ↔ ${link.sinkNE || '?'}`,
-        })), links.length ? 'Select a link to upgrade' : 'Load a link inventory first', previous);
+            label: `${selectedOutsideFilter && link === selectedLink ? 'Current selection · ' : ''}${link.linkName || `Link ${index + 1}`} · ${link.vendor || 'Unknown'} · ${link.srcNE || '?'} ↔ ${link.sinkNE || '?'}`,
+        })), matches.length ? `Select a link (${matches.length} found)` : 'No links match this search', previous);
+        $backhaul('backhaulHwLinkCount').textContent = links.length
+            ? `Showing ${matches.length} of ${links.length} links${selectedOutsideFilter ? '; the current selection is kept available.' : '.'}`
+            : 'Load an inventory to search hardware upgrade links.';
+        renderPlannerProgress();
     }
 
     function selectedHwLink() {
@@ -1634,8 +1810,13 @@
             targetTitle.textContent = 'Adjust the fields below';
             targetConfig.textContent = 'Your proposed hardware changes will appear here.';
             $backhaul('backhaulHwAlerts').replaceChildren();
+            $backhaul('backhaulHwTargetStatus').className = 'backhaul-status backhaul-status-grey';
+            $backhaul('backhaulHwTargetStatus').textContent = 'Awaiting link';
+            $backhaul('backhaulHwRestore').disabled = true;
+            renderPlannerProgress();
             return;
         }
+        $backhaul('backhaulHwRestore').disabled = false;
         const srcFrequency = numericValue(link.srcFreqMHz) ?? 'Not reported';
         const sinkFrequency = numericValue(link.skFreqMHz) ?? 'Not reported';
         const cs = link.otaPlan?.current?.cs || link.srcRadio?.bw || link.skRadio?.bw || 'Not reported';
@@ -1686,6 +1867,10 @@
             bandName: hwBand || null,
             cs: hwCs || String(cs),
         });
+        const targetStatus = $backhaul('backhaulHwTargetStatus');
+        const status = check?.status || 'GREY';
+        targetStatus.className = `backhaul-status backhaul-status-${status.toLowerCase()}`;
+        targetStatus.textContent = STATUS_LABELS[status] || status;
         const alerts = $backhaul('backhaulHwAlerts');
         alerts.replaceChildren();
         if (check) {
@@ -1696,6 +1881,7 @@
             alert.innerHTML = `<i class="fas ${icon}"></i><span><strong>Proposed configuration: <span class="${statusClass}">${backhaulEscape(STATUS_LABELS[check.status] || check.status)}</span></strong> — ${backhaulEscape(checkSummary(check))}</span>`;
             alerts.append(alert);
         }
+        renderPlannerProgress();
     }
 
     function getFrequencyOveruseWarnings(link, proposedChannel) {
@@ -1965,12 +2151,33 @@
             $backhaul('backhaulDistance').focus({ preventScroll: true });
         };
 
+        document.querySelectorAll('[data-backhaul-flow-step]').forEach(step => step.addEventListener('click', () => {
+            const target = document.getElementById(step.dataset.stepTarget);
+            if (!target) return;
+            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            if (target.matches('input, select, button')) target.focus({ preventScroll: true });
+        }));
         refreshInventoryOptions();
         populateHwLinkOptions();
         fillHwEquipmentOptions();
         fillHwBands();
         renderHwChannels();
         $backhaul('backhaulHwLink').addEventListener('change', () => { applyHwLink(selectedHwLink()); renderHwConfigs(); });
+        $backhaul('backhaulHwSearch').addEventListener('input', populateHwLinkOptions);
+        $backhaul('backhaulHwSearchReset').addEventListener('click', () => {
+            $backhaul('backhaulHwSearch').value = '';
+            populateHwLinkOptions();
+            $backhaul('backhaulHwSearch').focus();
+        });
+        $backhaul('backhaulHwRestore').addEventListener('click', () => {
+            const link = selectedHwLink();
+            if (!link) {
+                showToast('Select a link before restoring its reported setup.', 'error');
+                return;
+            }
+            applyHwLink(link);
+            showToast('Reported hardware restored as the proposal starting point.', 'success');
+        });
         $backhaul('backhaulHwVendor').addEventListener('change', () => { fillHwEquipmentOptions(); renderHwConfigs(); });
         $backhaul('backhaulHwEquipment').addEventListener('change', () => { fillHwNokiaModes(); renderHwConfigs(); });
         ['backhaulHwBoard', 'backhaulHwNokiaMode', 'backhaulHwEband', 'backhaulHwModulation', 'backhaulHwRadioConfig', 'backhaulHwDishA', 'backhaulHwDishB', 'backhaulHwChannel']
@@ -2042,6 +2249,7 @@
             }
         }));
         $backhaul('backhaulSoftwareLink').addEventListener('change', renderSoftwarePlan);
+        $backhaul('backhaulSoftwareRecommendation').addEventListener('click', applySoftwareRecommendation);
         $backhaul('backhaulSoftwareCs').addEventListener('change', () => renderSoftwareChannels(true));
         $backhaul('backhaulSoftwareChannel').addEventListener('change', renderUpgradeConfigs);
         $backhaul('backhaulSoftwareMod').addEventListener('change', renderUpgradeConfigs);
