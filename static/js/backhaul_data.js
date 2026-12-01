@@ -900,6 +900,15 @@ window.BackhaulEng = (() => {
      *  Public API                                                         *
      * ------------------------------------------------------------------ */
 
+    function meetsPlanningCapacity(estimate, requiredCapacity) {
+        if (!estimate || estimate.planning === null || estimate.planning === undefined) return false;
+        const planningCapacity = Number(estimate.planning);
+        return Number.isFinite(requiredCapacity)
+            && requiredCapacity > 0
+            && Number.isFinite(planningCapacity)
+            && planningCapacity >= requiredCapacity;
+    }
+
     return {
         CONFIDENCE,
         EQUIPMENT,
@@ -907,7 +916,7 @@ window.BackhaulEng = (() => {
         getOdu, getBoard, getRadio,
         equipmentNames, boardNames, ebandNames,
         parseModulation, modulationOrder,
-        estimateCapacity, carrierCountForConfig,
+        estimateCapacity, carrierCountForConfig, meetsPlanningCapacity,
         checkConfiguration,
         evaluateSdb,
         checkNokiaFrequency, checkNokiaChannelSpacing, checkNokiaModulation, checkNokiaEndpoints,

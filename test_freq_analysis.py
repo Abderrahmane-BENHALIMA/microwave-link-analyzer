@@ -6,12 +6,23 @@ import openpyxl
 from app import create_app
 from parser import add_ota_upgrade_plans, build_ota_upgrade_plan, find_gne_routes, get_freq_key, infer_freq_from_mhz, load_ota_frequency_plan, parse_congestion_excel, parse_csv_to_links, parse_gne_in_service_excel, parse_nokia_congestion_excel, parse_nokia_link_table, resolve_link_frequency_pair, resolve_station_types
 
+DATA_DIR = Path(__file__).resolve().parent / 'Links and congs'
+MLR_REPORT = DATA_DIR / 'Microwave Link Report_11-09-2026_02-53-54.csv'
+GNE_WORKBOOK = DATA_DIR / 'GNE global In service & Planned.xlsx'
+
 
 def test_create_app_sets_safe_default_config():
     app = create_app()
     assert app is not None
     assert app.config["JSON_SORT_KEYS"] is False
     assert app.config["MAX_CONTENT_LENGTH"] == 16 * 1024 * 1024
+    assert app.config["APP_VERSION"] == "0.6.5-beta"
+    html = app.test_client().get("/").get_data(as_text=True)
+    assert "v0.6.5-beta" in html
+    assert '<h2 class="backhaul-title">Backhaul Design Studio' in html
+    assert 'title="Alpha version under testing">Alpha</span>' in html
+    assert '<select id="wilayaChartVendorFilter"' in html
+    assert 'title="Reset region, vendor and Wilaya filters"' in html
 
 
 def test_ota_frequency_plan_matches_link_channels():
@@ -219,8 +230,8 @@ def test_parse_gne_in_service_accepts_core_site_header_typo():
 
 
 def test_gne_routes_find_the_supplied_o29x004_to_o29t112_path():
-    links = parse_csv_to_links(Path('MLR.csv').read_text(encoding='utf-8-sig'))
-    gnes = parse_gne_in_service_excel(Path('GNE global.xlsx').read_bytes())
+    links = parse_csv_to_links(MLR_REPORT.read_text(encoding='utf-8-sig'))
+    gnes = parse_gne_in_service_excel(GNE_WORKBOOK.read_bytes())
 
     routes = find_gne_routes(links, gnes, 'O29X004', 'O29T112')
 
@@ -414,7 +425,7 @@ def test_gne_route_stops_at_first_gne_instead_of_continuing_downstream():
 
 
 def test_o29x051_stops_at_direct_gne_and_uses_supplied_congestion():
-    links = parse_csv_to_links(Path('MLR.csv').read_text(encoding='utf-8-sig'))
+    links = parse_csv_to_links(MLR_REPORT.read_text(encoding='utf-8-sig'))
     congestion = parse_congestion_excel(Path('cong.xlsx').read_bytes())
     congestion_by_name = {
         str(link.get('linkName', '')).replace(' ', '').casefold(): link
@@ -423,7 +434,7 @@ def test_o29x051_stops_at_direct_gne_and_uses_supplied_congestion():
     for link in links:
         key = str(link.get('linkName', '')).replace(' ', '').casefold()
         link['congestion'] = congestion_by_name.get(key)
-    gnes = parse_gne_in_service_excel(Path('GNE global.xlsx').read_bytes())
+    gnes = parse_gne_in_service_excel(GNE_WORKBOOK.read_bytes())
 
     routes = find_gne_routes(links, gnes, 'O29X051')
     target = next(route for route in routes if 'O29T112' in route['gne']['codes'])
@@ -435,7 +446,7 @@ def test_o29x051_stops_at_direct_gne_and_uses_supplied_congestion():
 
 
 def test_o29s471_to_o29x124_parallel_links_keep_separate_metrics_and_frequency():
-    links = parse_csv_to_links(Path('MLR.csv').read_text(encoding='utf-8-sig'))
+    links = parse_csv_to_links(MLR_REPORT.read_text(encoding='utf-8-sig'))
     parallel_links = [
         link for link in links
         if 'O29S471' in link['linkName'] and 'O29X124' in link['linkName']
@@ -484,8 +495,8 @@ def test_o29s471_to_o29x124_parallel_links_keep_separate_metrics_and_frequency()
 
 
 def test_o45x060_long_route_includes_the_expected_naama_relays():
-    links = parse_csv_to_links(Path('MLR.csv').read_text(encoding='utf-8-sig'))
-    gnes = parse_gne_in_service_excel(Path('GNE global.xlsx').read_bytes())
+    links = parse_csv_to_links(MLR_REPORT.read_text(encoding='utf-8-sig'))
+    gnes = parse_gne_in_service_excel(GNE_WORKBOOK.read_bytes())
 
     routes = find_gne_routes(links, gnes, 'O45X060')
     target = next(route for route in routes if 'O45S296' in route['gne']['codes'])

@@ -8,6 +8,8 @@ import re
 import csv
 import os
 import unicodedata
+from bisect import bisect_right
+from functools import lru_cache
 from io import StringIO, BytesIO
 
 _WILAYA_CODES_CACHE = {}
@@ -449,25 +451,10 @@ def normalize_column_name(name):
     return re.sub(r'\s+', ' ', value)
 
 
-def parse_csv_to_links(csv_text):
+def parse_csv_to_links(csv_text, ota_plan=None):
     """Parse the CSV text and return a list of link dictionaries."""
     delimiter = detect_mlr_delimiter(csv_text)
     start_row = find_mlr_header_row(csv_text)
-
-    df = pd.read_csv(
-        StringIO(csv_text),
-        sep=delimiter,
-        skiprows=start_row,
-        header=0,
-        dtype=str,
-        keep_default_na=False,
-        engine='python'
-    )
-
-    if df.columns is not None:
-        df.columns = [normalize_column_name(col) for col in df.columns]
-
-    # Ensure required columns exist (some may be missing in sample)
     required = ['Link Name', 'Source NE Name', 'Source Board', 'Sink NE Name',
                 'Sink Board', 'Level', 'Source Frequency(GHz)', 'Sink Frequency(GHz)',
                 'Source NE Radio Work Mode', 'Sink NE Radio Work Mode',
@@ -478,18 +465,38 @@ def parse_csv_to_links(csv_text):
                 'Source Equipment Information', 'Sink Equipment Information',
                 'Source Station Type', 'Sink Station Type',
                 'Source NE Frequency (MHz)', 'Sink NE Frequency (MHz)',
+                'Source ODU Frequency Range(MHz)', 'Sink ODU Frequency Range(MHz)',
                 'Source XPIC Polarization Direction', 'Sink XPIC Polarization Direction',
                 'Source Protect Type', 'Sink Protect Type']
+    selected_columns = set(required)
+
+    df = pd.read_csv(
+        StringIO(csv_text),
+        sep=delimiter,
+        skiprows=start_row,
+        header=0,
+        usecols=lambda column: normalize_column_name(column) in selected_columns,
+        dtype=str,
+        keep_default_na=False,
+        engine='c'
+    )
+
+    if df.columns is not None:
+        df.columns = [normalize_column_name(col) for col in df.columns]
+
+    # Ensure required columns exist (some may be missing in sample)
     for col in required:
         if col not in df.columns:
             df[col] = ''
 
     wilayas_map = load_wilayas_mapping()
-    ota_plan = load_ota_frequency_plan(
-        os.path.join(os.path.dirname(__file__), 'Frequencies_OTA.csv')
-    )
+    if ota_plan is None:
+        ota_plan = load_ota_frequency_plan(
+            os.path.join(os.path.dirname(__file__), 'Frequencies_OTA.csv')
+        )
     links = []
-    for _, row in df.iterrows():
+    for row_values in df.itertuples(index=False, name=None):
+        row = dict(zip(df.columns, row_values))
         src_freq = row.get('Source Frequency(GHz)', '') or ''
         sk_freq = row.get('Sink Frequency(GHz)', '') or ''
         freq_mismatch = src_freq and sk_freq and src_freq.strip() != sk_freq.strip()
@@ -617,11 +624,6 @@ def parse_gne_in_service_excel(excel_bytes):
     if not sheet_name:
         raise ValueError('Workbook does not contain a "GNE In Service" sheet')
 
-    frame = pd.read_excel(workbook, sheet_name=sheet_name, dtype=str).fillna('')
-    normalized_columns = {
-        re.sub(r'\s+', ' ', str(column).strip()).casefold(): column
-        for column in frame.columns
-    }
     column_aliases = {
         'vendor': ('vendor',),
         'wilaya': ('wilaya',),
@@ -634,17 +636,33 @@ def parse_gne_in_service_excel(excel_bytes):
         'remarks': ('remarks',),
         'routeur': ('routeur', 'router'),
     }
+    def normalize_header(value):
+        return re.sub(r'\s+', ' ', str(value).strip()).casefold()
+
+    accepted_headers = {
+        alias for aliases in column_aliases.values() for alias in aliases
+    }
+    frame = pd.read_excel(
+        workbook,
+        sheet_name=sheet_name,
+        dtype=str,
+        usecols=lambda column: normalize_header(column) in accepted_headers,
+    ).fillna('')
+    normalized_columns = {
+        normalize_header(column): index
+        for index, column in enumerate(frame.columns)
+    }
     resolved_columns = {
         key: next((normalized_columns[name] for name in aliases if name in normalized_columns), None)
         for key, aliases in column_aliases.items()
     }
-    if not resolved_columns['codeSite']:
+    if resolved_columns['codeSite'] is None:
         raise ValueError('The GNE In Service sheet is missing the "Code Site" or "Core Site" column')
 
     records = []
-    for _, row in frame.iterrows():
+    for row in frame.itertuples(index=False, name=None):
         record = {
-            key: str(row[column]).strip() if column else ''
+            key: str(row[column]).strip() if column is not None else ''
             for key, column in resolved_columns.items()
         }
         if record['codeSite']:
@@ -660,6 +678,7 @@ def find_gne_routes(links, gnes, site_code, selected_gne=''):
         return []
 
     adjacency = {}
+    edges_by_pair = {}
     alias_nodes = {}
 
     def register_endpoint(value, fallback, link_name):
@@ -686,6 +705,9 @@ def find_gne_routes(links, gnes, site_code, selected_gne=''):
         edge = {'source': source, 'target': target, 'link': link}
         adjacency.setdefault(source, []).append((target, edge))
         adjacency.setdefault(target, []).append((source, edge))
+        edges_by_pair.setdefault((source, target), []).append(edge)
+        if source != target:
+            edges_by_pair.setdefault((target, source), []).append(edge)
 
     start_nodes = set().union(*(alias_nodes.get(alias, set()) for alias in site_aliases))
     if not start_nodes:
@@ -738,6 +760,7 @@ def find_gne_routes(links, gnes, site_code, selected_gne=''):
         return all_paths if max_paths is None else all_paths[:max_paths]
 
     routes = []
+    target_distance_cache = {}
     selected_aliases = set(_network_site_aliases(selected_gne)) if selected_gne else set()
     
     for gne in gnes:
@@ -755,7 +778,9 @@ def find_gne_routes(links, gnes, site_code, selected_gne=''):
         # Find paths to all reachable target nodes for this GNE
         all_gne_paths = []
         for target in reachable:
-            target_distances = breadth_first_distances({target})
+            if target not in target_distance_cache:
+                target_distance_cache[target] = breadth_first_distances({target})
+            target_distances = target_distance_cache[target]
             for start in start_nodes:
                 visited = {start}
                 paths = dfs_find_paths(start, target, [(start, None)], visited, distances.get(target, float('inf')), max_paths=64, start=start)
@@ -782,21 +807,9 @@ def find_gne_routes(links, gnes, site_code, selected_gne=''):
             for i in range(len(path_nodes) - 1):
                 current, _ = path_nodes[i]
                 next_node, _ = path_nodes[i + 1]
-                # Find the edge between current and next_node
-                edge = None
-                for neighbor, e in adjacency.get(current, []):
-                    if neighbor == next_node:
-                        edge = e
-                        break
-                if not edge:
+                parallel_edges = edges_by_pair.get((current, next_node), [])
+                if not parallel_edges:
                     continue
-                
-                parallel_edges = [
-                    candidate_edge
-                    for neighbor, candidate_edge in adjacency.get(current, [])
-                    if neighbor == next_node
-                ]
-                parallel_edges = [edge] + [candidate for candidate in parallel_edges if candidate is not edge]
                 oriented_edges = []
                 for parallel_edge in parallel_edges:
                     link = parallel_edge['link']
@@ -889,18 +902,27 @@ def parse_nokia_link_table(file_bytes):
     sheet = _find_sheet(excel.sheet_names, 'Link Table')
     if sheet is None:
         raise ValueError("The workbook must contain a 'Link Table' sheet.")
-    frame = pd.read_excel(excel, sheet_name=sheet, dtype=str).fillna('')
-    columns = {str(column).strip().casefold(): column for column in frame.columns}
-
-    def value(row, name):
-        column = columns.get(name.casefold())
-        return str(row.get(column, '') or '').strip() if column else ''
-
     required = ['Zone', 'Link Name', 'Sub Link Name', 'Site Name A', 'Site Name B',
                 'Frequency Bands', 'ODU Type', 'Radio Capacity Mbps',
                 'Reference Channel Spacing (MHz)', 'Tx Frequency (KHz)',
                 'Rx Frequency (KHz)', 'Interface Type', 'Link Configuration',
                 'Enabled Modulations']
+    accepted_columns = {name.casefold() for name in required}
+    frame = pd.read_excel(
+        excel,
+        sheet_name=sheet,
+        dtype=str,
+        usecols=lambda column: str(column).strip().casefold() in accepted_columns,
+    ).fillna('')
+    columns = {
+        str(column).strip().casefold(): index
+        for index, column in enumerate(frame.columns)
+    }
+
+    def value(row, name):
+        column = columns.get(name.casefold())
+        return str(row[column] or '').strip() if column is not None else ''
+
     missing = [name for name in required if name.casefold() not in columns]
     if missing:
         raise ValueError('Nokia Link Table is missing columns: ' + ', '.join(missing))
@@ -908,7 +930,7 @@ def parse_nokia_link_table(file_bytes):
     wilayas_map = load_wilayas_mapping()
     links = []
     seen = set()
-    for _, row in frame.iterrows():
+    for row in frame.itertuples(index=False, name=None):
         sub_link = value(row, 'Sub Link Name')
         if not sub_link:
             continue
@@ -993,20 +1015,21 @@ def parse_nokia_congestion_excel(file_bytes):
         normalize_column_name(name)
         for name in ['Count', 'Count_Congestion']
     }
-    header_index = next(
-        (
-            index for index, row in raw_frame.iterrows()
-            if required_header_tokens.issubset({normalize_column_name(value) for value in row.tolist()})
-            and (optional_header_tokens & {normalize_column_name(value) for value in row.tolist()})
-        ),
-        None,
-    )
+    header_index = None
+    for index, row in enumerate(raw_frame.itertuples(index=False, name=None)):
+        row_tokens = {normalize_column_name(value) for value in row}
+        if required_header_tokens.issubset(row_tokens) and optional_header_tokens & row_tokens:
+            header_index = index
+            break
     if header_index is None:
         raise ValueError('Could not find the Nokia congestion header row.')
 
     frame = raw_frame.iloc[header_index + 1:].copy()
     frame.columns = raw_frame.iloc[header_index].tolist()
-    columns = {normalize_column_name(column): column for column in frame.columns}
+    columns = {
+        normalize_column_name(column): index
+        for index, column in enumerate(frame.columns)
+    }
 
     def column(name):
         actual = columns.get(normalize_column_name(name))
@@ -1021,11 +1044,11 @@ def parse_nokia_congestion_excel(file_bytes):
     count_column = columns.get(count_key)
     wilayas_map = load_wilayas_mapping()
     links = []
-    for _, row in frame.iterrows():
-        link_name = re.sub(r'\s+', '', str(row.get(column('Link_Name'), '') or '').strip())
+    for row in frame.itertuples(index=False, name=None):
+        link_name = re.sub(r'\s+', '', str(row[column('Link_Name')] or '').strip())
         if not link_name:
             continue
-        bw_util_raw = str(row.get(column('Max_BW'), '') or '').strip()
+        bw_util_raw = str(row[column('Max_BW')] or '').strip()
         bw_util = parse_float(bw_util_raw)
         is_no_traffic = bw_util is None or bw_util_raw.upper() in ('NA', 'N/A', '#N/A', 'NAN', 'NONE', '-', '', 'NO TRAFFIC')
 
@@ -1036,7 +1059,7 @@ def parse_nokia_congestion_excel(file_bytes):
             rang = 'No traffic recorded'
         else:
             bw_util_val = bw_util
-            bw_kbps_val = parse_float(row.get(column('Max_Throughput')))
+            bw_kbps_val = parse_float(row[column('Max_Throughput')])
             if bw_util >= 90:
                 rang = '[90%-100%]'
             elif bw_util >= 80:
@@ -1046,8 +1069,8 @@ def parse_nokia_congestion_excel(file_bytes):
             else:
                 rang = '[00%-70%]'
 
-            count_congestion = parse_float(row.get(column('Count_Congestion')))
-            total_count = parse_float(row.get(count_column)) if count_column else None
+            count_congestion = parse_float(row[column('Count_Congestion')])
+            total_count = parse_float(row[count_column]) if count_column is not None else None
             if count_congestion is not None and total_count not in (None, 0):
                 drop_val = round((count_congestion / total_count) * 100, 2)
             elif count_congestion is not None:
@@ -1055,12 +1078,12 @@ def parse_nokia_congestion_excel(file_bytes):
             else:
                 drop_val = None
 
-        source_ne = str(row.get(column('Site_Name_A'), '') or '').strip() or '—'
-        sink_ne = str(row.get(column('Site_Name_B'), '') or '').strip() or '—'
+        source_ne = str(row[column('Site_Name_A')] or '').strip() or '—'
+        sink_ne = str(row[column('Site_Name_B')] or '').strip() or '—'
         wilaya = resolve_link_wilaya(
             link_name,
             wilayas_map,
-            reported_wilaya=row.get(column('Zone'), ''),
+            reported_wilaya=row[column('Zone')],
             endpoint_a=source_ne,
             endpoint_b=sink_ne,
         )
@@ -1196,8 +1219,16 @@ def resolve_station_types(source_station, sink_station, source_frequency, sink_f
 def load_ota_frequency_plan(csv_path=None):
     """Load OTA duplex channels grouped by band and channel spacing."""
     if csv_path is None:
-        csv_path = 'Frequencies_OTA.csv'
+        csv_path = os.path.join(os.path.dirname(__file__), 'Frequencies_OTA.csv')
+    csv_path = os.path.abspath(os.fspath(csv_path))
+    file_stat = os.stat(csv_path)
+    return _load_ota_frequency_plan_cached(
+        csv_path, file_stat.st_mtime_ns, file_stat.st_size
+    )
 
+
+@lru_cache(maxsize=8)
+def _load_ota_frequency_plan_cached(csv_path, _modified_ns, _file_size):
     bands = {}
     with open(csv_path, newline='', encoding='utf-8-sig') as csv_file:
         for row in csv.DictReader(csv_file):
@@ -1232,8 +1263,52 @@ def load_ota_frequency_plan(csv_path=None):
     }
 
 
-def build_ota_upgrade_plan(source_freq_mhz, sink_freq_mhz, freq_key, plan, source_odu_range='', sink_odu_range='', current_cs=None):
+def _build_ota_overlap_indexes(plan):
+    """Index higher-spacing channel ranges for fast associated-upgrade checks."""
+    indexes = {}
+    for band in plan.get('bands', []):
+        spacing_indexes = {}
+        spacings = sorted(band.get('cs', []))
+        for spacing in spacings:
+            intervals = sorted(
+                (
+                    channel['low'] - channel['cs'] / 2,
+                    channel['low'] + channel['cs'] / 2,
+                )
+                for higher_spacing in spacings
+                if higher_spacing > spacing
+                for channel in band.get('rows', {}).get(f'{higher_spacing:.1f}', [])
+            )
+            starts = []
+            prefix_max_ends = []
+            max_end = float('-inf')
+            for start, end in intervals:
+                starts.append(start)
+                max_end = max(max_end, end)
+                prefix_max_ends.append(max_end)
+            spacing_indexes[spacing] = (starts, prefix_max_ends)
+        indexes[id(band)] = spacing_indexes
+    return indexes
+
+
+def _has_higher_spacing_overlap(channel, interval_index):
+    starts, prefix_max_ends = interval_index
+    channel_low = channel['low'] - channel['cs'] / 2
+    channel_high = channel['low'] + channel['cs'] / 2
+    last_candidate = bisect_right(starts, channel_high + 1e-9) - 1
+    return (
+        last_candidate >= 0
+        and prefix_max_ends[last_candidate] >= channel_low - 1e-9
+    )
+
+
+def build_ota_upgrade_plan(
+    source_freq_mhz, sink_freq_mhz, freq_key, plan, source_odu_range='',
+    sink_odu_range='', current_cs=None, *, _overlap_indexes=None,
+):
     """Find the current OTA channel and compatible higher-CS upgrades."""
+    if _overlap_indexes is None:
+        _overlap_indexes = _build_ota_overlap_indexes(plan)
     current_cs = normalize_ota_cs(current_cs) if current_cs is not None else None
     try:
         source_values = parse_frequency_values(source_freq_mhz)
@@ -1275,6 +1350,7 @@ def build_ota_upgrade_plan(source_freq_mhz, sink_freq_mhz, freq_key, plan, sourc
         matching_bands = preferred + [band for band in matching_bands if band not in preferred]
 
     for band in matching_bands:
+        band_overlap_indexes = _overlap_indexes.get(id(band), {})
         current = None
         candidate_spacings = sorted(band.get('cs', []))
         if current_cs is not None:
@@ -1386,11 +1462,11 @@ def build_ota_upgrade_plan(source_freq_mhz, sink_freq_mhz, freq_key, plan, sourc
                 is_upgrade = key in direct_upgrade_keys
                 is_downgrade = spacing < current_cs and key in associated_keys
                 is_associated = key in associated_keys
-                is_associated_upgrade = key in associated_keys and any(
-                    ranges_overlap(channel, higher_channel)
-                    for higher_spacing in sorted_spacings
-                    if higher_spacing > spacing
-                    for higher_channel in band.get('rows', {}).get(f'{higher_spacing:.1f}', [])
+                is_associated_upgrade = (
+                    key in associated_keys
+                    and _has_higher_spacing_overlap(
+                        channel, band_overlap_indexes[spacing]
+                    )
                 )
                 channels.append({
                     **channel,
@@ -1417,28 +1493,36 @@ def build_ota_upgrade_plan(source_freq_mhz, sink_freq_mhz, freq_key, plan, sourc
     return None
 
 
-def add_ota_upgrade_plans(links, csv_path=None):
+def add_ota_upgrade_plans(links, csv_path=None, ota_plan=None):
     """Attach OTA upgrade data to parsed MLR links."""
-    plan = load_ota_frequency_plan(csv_path)
+    plan = ota_plan if ota_plan is not None else load_ota_frequency_plan(csv_path)
+    overlap_indexes = _build_ota_overlap_indexes(plan)
     for link in links:
         source_frequency = link.get('srcFreqMHz')
         sink_frequency = link.get('skFreqMHz')
         current_cs = normalize_ota_cs(
             link.get('srcRadio', {}).get('bw') or link.get('skRadio', {}).get('bw')
         )
-        frequency_plan = build_ota_upgrade_plan(
-            source_frequency, sink_frequency, link.get('freqKey'), plan,
-            link.get('srcOduFreqRange'), link.get('skOduFreqRange'),
-        )
         selected_plan = build_ota_upgrade_plan(
             source_frequency, sink_frequency, link.get('freqKey'), plan,
             link.get('srcOduFreqRange'), link.get('skOduFreqRange'), current_cs,
-        ) if current_cs is not None else frequency_plan
-        link['otaPlan'] = selected_plan or frequency_plan
+            _overlap_indexes=overlap_indexes,
+        )
+        fallback_plan = None
+        if current_cs is not None and (
+            selected_plan is None
+            or selected_plan.get('current', {}).get('cs') != current_cs
+        ):
+            fallback_plan = build_ota_upgrade_plan(
+                source_frequency, sink_frequency, link.get('freqKey'), plan,
+                link.get('srcOduFreqRange'), link.get('skOduFreqRange'),
+                _overlap_indexes=overlap_indexes,
+            )
+        link['otaPlan'] = selected_plan or fallback_plan
         if current_cs is not None and (selected_plan is None or selected_plan.get('current', {}).get('cs') != current_cs):
             link['otaMismatch'] = {
                 'mlrCs': current_cs,
-                'otaCs': frequency_plan.get('current', {}).get('cs') if frequency_plan else None,
+                'otaCs': fallback_plan.get('current', {}).get('cs') if fallback_plan else None,
             }
         else:
             link['otaMismatch'] = None
@@ -1492,17 +1576,17 @@ def parse_congestion_excel(file_bytes):
             return cleaned in ('NA', 'N/A', '#N/A', 'NAN', 'NONE', '-', '', 'NO TRAFFIC', 'NO TRAFFIC RECORDED', '[NO TRAFFIC RECORDED]', '[NO TRAFFIC]', '[NA]')
 
         raw_rows = []
-        for _, row in df_all.iterrows():
-            link_name_raw = str(row.iloc[1] if pd.notna(row.iloc[1]) else '').strip()
+        for row in df_all.itertuples(index=False, name=None):
+            link_name_raw = str(row[1] if pd.notna(row[1]) else '').strip()
             link_name = re.sub(r'\s+', '', link_name_raw)
             if not link_name:
                 continue
 
-            raw_wilaya = str(row.iloc[0] if pd.notna(row.iloc[0]) else '').strip()
-            raw_util = str(row.iloc[2] if pd.notna(row.iloc[2]) else '').strip()
-            raw_kbps = str(row.iloc[3] if pd.notna(row.iloc[3]) else '').strip()
-            raw_drop = str(row.iloc[4] if has_drop_column and pd.notna(row.iloc[4]) else ('0.0' if not has_drop_column else '')).strip()
-            raw_rang = str(row.iloc[5] if has_drop_column and pd.notna(row.iloc[5]) else (row.iloc[4] if pd.notna(row.iloc[4]) else '')).strip()
+            raw_wilaya = str(row[0] if pd.notna(row[0]) else '').strip()
+            raw_util = str(row[2] if pd.notna(row[2]) else '').strip()
+            raw_kbps = str(row[3] if pd.notna(row[3]) else '').strip()
+            raw_drop = str(row[4] if has_drop_column and pd.notna(row[4]) else ('0.0' if not has_drop_column else '')).strip()
+            raw_rang = str(row[5] if has_drop_column and pd.notna(row[5]) else (row[4] if pd.notna(row[4]) else '')).strip()
 
             parsed_util = parse_float(raw_util)
             parsed_kbps = parse_float(raw_kbps)

@@ -23,6 +23,9 @@ from parser import (
 )
 
 
+APP_VERSION = '0.6.5-beta'
+
+
 def create_app() -> Flask:
     """Create and configure the Flask application."""
     app = Flask(__name__)
@@ -30,6 +33,7 @@ def create_app() -> Flask:
         JSON_SORT_KEYS=False,
         MAX_CONTENT_LENGTH=16 * 1024 * 1024,
         DEBUG=os.environ.get("FLASK_DEBUG", "0") == "1",
+        APP_VERSION=APP_VERSION,
     )
     # Keep uploaded analysis data server-side; the browser sends only an opaque
     # key and source site for route lookups.
@@ -64,7 +68,7 @@ def create_app() -> Flask:
     @app.route('/')
     def index():
         """Serve the main dashboard page."""
-        return render_template('index.html')
+        return render_template('index.html', app_version=APP_VERSION)
 
     @app.route('/alpha/frequency-plan')
     def alpha_frequency_plan():
@@ -88,8 +92,11 @@ def create_app() -> Flask:
             return jsonify({'error': 'File must be CSV'}), 400
         try:
             csv_text = file.read().decode('utf-8-sig')
-            links = parse_csv_to_links(csv_text)
-            add_ota_upgrade_plans(links, os.path.join(app.root_path, 'Frequencies_OTA.csv'))
+            ota_plan = load_ota_frequency_plan(
+                os.path.join(app.root_path, 'Frequencies_OTA.csv')
+            )
+            links = parse_csv_to_links(csv_text, ota_plan=ota_plan)
+            add_ota_upgrade_plans(links, ota_plan=ota_plan)
             return jsonify(links)
         except Exception as e:
             return jsonify({'error': str(e)}), 500

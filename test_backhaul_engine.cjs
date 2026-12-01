@@ -51,6 +51,13 @@ test('BPSK and QPSK remain distinct modulation inputs', () => {
     assert.equal(ENG.parseModulation('QPSK').se, 2);
 });
 
+test('capacity-driven CS selection uses planning capacity rather than theoretical capacity', () => {
+    const estimate = { aggregateTheoretical: 1000, planning: 750 };
+    assert.equal(ENG.meetsPlanningCapacity(estimate, 800), false);
+    assert.equal(ENG.meetsPlanningCapacity(estimate, 700), true);
+    assert.equal(ENG.meetsPlanningCapacity({ aggregateTheoretical: 1000, planning: null }, 700), false);
+});
+
 test('protection, carrier aggregation and XPIC configurations are distinct', () => {
     assert.equal(ENG.carrierCountForConfig('1+1').carriers, 1);
     assert.equal(ENG.carrierCountForConfig('2+0').carriers, 2);

@@ -7,11 +7,12 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v=31) }}">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX" crossorigin="anonymous">
+    <script src="https://cdn.jsdelivr.net/npm/vue@3.5.46/dist/vue.global.prod.js" integrity="sha384-yecw277Z8jRxFMq9QvJlrTKbJ6Mcsm0nsMCf2mi3CfQq3a/i6NGzlaiHHcp7RDir" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js" integrity="sha384-wFIO1nJgUOP2XDesMi2Xqyej8+jLnzOfBrJbdvz7Pp+UI88xOiL08fKFupi2KqR0" crossorigin="anonymous"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT" crossorigin="anonymous"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css" integrity="sha384-qrALq7+6jBOZIQsNnT6xGkMDru64qD6uTlDra39xrt2SoXl4pO3FX6Roz/RpR/BS" crossorigin="anonymous">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v=55) }}">
 </head>
 <body>
 <div class="startup-loading-overlay hidden" id="startupLoadingOverlay" role="status" aria-live="polite" aria-atomic="true" tabindex="-1">
@@ -41,6 +42,7 @@
             <div class="brand-copy">
                 <p class="eyebrow">NETWORK INTELLIGENCE</p>
                 <h1>MW <span>Link</span> Analyzer</h1>
+                <span class="app-version-badge" title="Beta release">v{{ app_version }}</span>
             </div>
         </div>
         <div class="header-actions">
@@ -62,7 +64,7 @@
         <button type="button" class="workspace-tab active" id="overviewTab" role="tab" aria-selected="true" aria-controls="overviewSection"><i class="fas fa-chart-pie"></i><span>Overview</span></button>
         <button type="button" class="workspace-tab" id="analysisTab" role="tab" aria-selected="false" aria-controls="analysisView" tabindex="-1"><i class="fas fa-link"></i><span>Link inventory</span></button>
         <button type="button" class="workspace-tab" id="gneTab" role="tab" aria-selected="false" aria-controls="gneExplorer" tabindex="-1"><i class="fas fa-diagram-project"></i><span>GNE routes</span><span class="tab-count" id="gneTabCount">Not loaded</span></button>
-        <button type="button" class="workspace-tab" id="backhaulTab" role="tab" aria-selected="false" aria-controls="backhaulWorkspace" tabindex="-1"><i class="fas fa-compass-drafting"></i><span>Backhaul design</span><span class="tab-count backhaul-status-badge">Alpha</span></button>
+        <button type="button" class="workspace-tab" id="backhaulTab" role="tab" aria-selected="false" aria-controls="backhaulWorkspace" tabindex="-1"><i class="fas fa-compass-drafting"></i><span>Backhaul Design Studio</span><span class="tab-count backhaul-status-badge" title="Alpha version under testing">Alpha</span></button>
         <button type="button" class="workspace-tab" id="uploadsTab" role="tab" aria-selected="false" aria-controls="uploadSection" tabindex="-1"><i class="fas fa-cloud-arrow-up"></i><span>Data &amp; uploads</span></button>
     </nav>
     </div>
@@ -182,7 +184,7 @@
 
     <section class="workspace-panel backhaul-workspace hidden" id="backhaulWorkspace" role="tabpanel" aria-labelledby="backhaulTab">
         <div class="workspace-section-heading">
-            <div><p class="eyebrow">MW / TRANSPORT PLANNING</p><h2 class="backhaul-title">MW Backhaul Design Studio <span class="backhaul-version-badge" title="Alpha testing version">Alpha</span></h2><p>Plan a new microwave link, an equipment swap, or a software-only upgrade.</p></div>
+            <div><p class="eyebrow">MW / TRANSPORT PLANNING</p><h2 class="backhaul-title">Backhaul Design Studio <span class="backhaul-version-badge" title="Alpha version under testing">Alpha</span></h2><p>Plan a new microwave link, an equipment swap, or a software-only upgrade.</p></div>
             <i class="fas fa-compass-drafting" aria-hidden="true"></i>
         </div>
         <div class="backhaul-subtabs backhaul-workspace-tabs" role="tablist">
@@ -190,7 +192,23 @@
             <button type="button" class="backhaul-subtab" data-backhaul-subtab="hardware" role="tab"><i class="fas fa-screwdriver-wrench"></i> Hardware upgrade</button>
             <button type="button" class="backhaul-subtab" data-backhaul-subtab="software" role="tab"><i class="fas fa-sliders"></i> Software upgrade</button>
         </div>
+        <div class="backhaul-workflow-steps" aria-label="Planning workflow">
+            <div class="backhaul-workflow-step"><span class="backhaul-workflow-number">01</span><span><strong>Choose a planning task</strong><small>New link, hardware or software</small></span></div>
+            <div class="backhaul-workflow-step"><span class="backhaul-workflow-number">02</span><span><strong>Review data-backed options</strong><small>Inventory, OTA plan and equipment checks</small></span></div>
+            <div class="backhaul-workflow-step"><span class="backhaul-workflow-number">03</span><span><strong>Verify before deployment</strong><small>Vendor approval and Pathloss remain required</small></span></div>
+        </div>
         <div class="backhaul-subtab-panel" data-backhaul-subtab-panel="design">
+        <div class="backhaul-planner-steps" aria-label="New link design steps">
+            <button type="button" class="backhaul-planner-step is-current" data-backhaul-flow-step="design" data-step-target="backhaulDistance" aria-current="step">
+                <span class="backhaul-planner-number">01</span><span class="backhaul-planner-copy"><strong>Define the path</strong><small>Distance and traffic target</small><em class="backhaul-planner-state">Start here</em></span>
+            </button>
+            <button type="button" class="backhaul-planner-step" data-backhaul-flow-step="design" data-step-target="backhaulBand">
+                <span class="backhaul-planner-number">02</span><span class="backhaul-planner-copy"><strong>Choose radio settings</strong><small>Equipment, band and channel</small><em class="backhaul-planner-state">Next</em></span>
+            </button>
+            <button type="button" class="backhaul-planner-step" data-backhaul-flow-step="design" data-step-target="backhaulReportSection">
+                <span class="backhaul-planner-number">03</span><span class="backhaul-planner-copy"><strong>Review the design</strong><small>Checks and Pathloss handover</small><em class="backhaul-planner-state">Pending</em></span>
+            </button>
+        </div>
         <div class="backhaul-grid">
             <section class="card backhaul-card" id="backhaulLinkDesign">
                 <div class="backhaul-card-heading"><div><p class="eyebrow">NEW LINK / HARDWARE</p><h3>Link design</h3></div><i class="fas fa-tower-broadcast" aria-hidden="true"></i></div>
@@ -288,12 +306,27 @@
 
         <section class="card backhaul-card backhaul-software backhaul-subtab-panel hidden" id="backhaulHardwareSection" data-backhaul-subtab-panel="hardware">
             <div class="backhaul-card-heading"><div><p class="eyebrow">HARDWARE UPGRADE</p><h3>Edit equipment for an existing link</h3><p>Select an inventoried link, review its reported configuration, then adjust the proposed radio, board/ODU, modulation, carrier configuration and antenna sizes.</p></div><i class="fas fa-screwdriver-wrench" aria-hidden="true"></i></div>
+            <div class="backhaul-planner-steps" aria-label="Hardware upgrade steps">
+                <button type="button" class="backhaul-planner-step hardware is-current" data-backhaul-flow-step="hardware" data-step-target="backhaulHwLink" aria-current="step">
+                    <span class="backhaul-planner-number">01</span><span class="backhaul-planner-copy"><strong>Select a link</strong><small>Search the loaded inventory</small><em class="backhaul-planner-state">Start here</em></span>
+                </button>
+                <button type="button" class="backhaul-planner-step hardware" data-backhaul-flow-step="hardware" data-step-target="backhaulHwVendor">
+                    <span class="backhaul-planner-number">02</span><span class="backhaul-planner-copy"><strong>Build a proposal</strong><small>Components and RF settings</small><em class="backhaul-planner-state">Next</em></span>
+                </button>
+                <button type="button" class="backhaul-planner-step hardware" data-backhaul-flow-step="hardware" data-step-target="backhaulHwGenerate">
+                    <span class="backhaul-planner-number">03</span><span class="backhaul-planner-copy"><strong>Check and review</strong><small>Compatibility and coordination</small><em class="backhaul-planner-state">Pending</em></span>
+                </button>
+            </div>
+            <div class="backhaul-hw-filter">
+                <label class="backhaul-field"><span>Find a link</span><input id="backhaulHwSearch" type="search" placeholder="Search link name, site or vendor"></label>
+                <div class="backhaul-hw-filter-meta"><span id="backhaulHwLinkCount" aria-live="polite">Load an inventory to search hardware upgrade links.</span><button type="button" class="btn btn-outline" id="backhaulHwSearchReset"><i class="fas fa-rotate-left" aria-hidden="true"></i> Clear search</button></div>
+            </div>
             <div class="backhaul-fields backhaul-software-fields">
                 <label class="backhaul-field backhaul-upgrade-link"><span>Link to upgrade</span><select id="backhaulHwLink"><option value="">Load a link inventory first</option></select></label>
             </div>
             <div class="backhaul-config-compare">
                 <section class="backhaul-config-card backhaul-current-config"><div class="backhaul-config-title"><span class="backhaul-config-dot"></span><div><p class="eyebrow">CURRENT CONFIGURATION</p><h4 id="backhaulHwCurrentTitle">Select a link to inspect its reported hardware</h4></div></div><div id="backhaulHwCurrent" class="backhaul-config-details">Reported radio, board/ODU, band, duplex, CS, modulation, protection and capacity will appear here.</div></section>
-                <section class="backhaul-config-card backhaul-target-config"><div class="backhaul-config-title"><span class="backhaul-config-dot"></span><div><p class="eyebrow">PROPOSED HARDWARE</p><h4 id="backhaulHwTargetTitle">Adjust the fields below</h4></div></div><div id="backhaulHwTarget" class="backhaul-config-details">Your proposed hardware changes will appear here.</div></section>
+                <section class="backhaul-config-card backhaul-target-config"><div class="backhaul-config-title"><span class="backhaul-config-dot"></span><div><p class="eyebrow">PROPOSED HARDWARE</p><h4 id="backhaulHwTargetTitle">Adjust the fields below</h4><span id="backhaulHwTargetStatus" class="backhaul-status backhaul-status-grey">Awaiting link</span></div></div><div id="backhaulHwTarget" class="backhaul-config-details">Your proposed hardware changes will appear here.</div></section>
             </div>
             <div class="backhaul-fields">
                 <label class="backhaul-field"><span>Vendor</span><select id="backhaulHwVendor"><option value="Huawei">Huawei</option><option value="Nokia">Nokia</option></select></label>
@@ -309,17 +342,22 @@
                 <label class="backhaul-field"><span>Antenna A diameter (m)</span><select id="backhaulHwDishA"></select></label>
                 <label class="backhaul-field"><span>Antenna B diameter (m)</span><select id="backhaulHwDishB"></select></label>
             </div>
+            <div class="backhaul-hw-actions"><button type="button" class="btn btn-outline" id="backhaulHwRestore" disabled><i class="fas fa-rotate-left" aria-hidden="true"></i> Use reported setup as a starting point</button><span>Restore values from the selected link at any time.</span></div>
             <div class="backhaul-inline-note" id="backhaulHwNote"></div>
             <div class="backhaul-alerts" id="backhaulHwAlerts" aria-live="polite"></div>
             <div class="backhaul-work-order-row"><p>Proposed values are planning inputs only — confirm board/radio pairing, software release and licensed features against vendor data and the link budget in Pathloss.</p><button type="button" class="btn btn-outline" id="backhaulHwGenerate"><i class="fas fa-file-circle-check"></i> Generate hardware upgrade plan</button></div>
             <div id="backhaulHwReport" class="backhaul-report-body"></div>
         </section>
         <section class="card backhaul-card backhaul-software backhaul-subtab-panel hidden" id="backhaulSoftwareSection" data-backhaul-subtab-panel="software">
-            <div class="backhaul-card-heading"><div><p class="eyebrow">SOFTWARE UPGRADE</p><h3>Plan a link software upgrade</h3><p>Select an inventoried link and choose only the OTA channels available in its parsed upgrade plan.</p></div><i class="fas fa-sliders" aria-hidden="true"></i></div>
+            <div class="backhaul-card-heading"><div><p class="eyebrow">SOFTWARE UPGRADE</p><h3>Plan a link software upgrade</h3><p>Select a link to get ranked radio-configuration candidates from its OTA plan and observed modes. Firmware releases are not guessed.</p></div><i class="fas fa-sliders" aria-hidden="true"></i></div>
             <div class="backhaul-filter-panel">
-                <div class="backhaul-filter-heading"><div><p class="eyebrow">LINK INVENTORY FILTERS</p><strong>Find a link by Wilaya and configuration</strong></div><button type="button" class="btn btn-outline" id="backhaulUpgradeReset"><i class="fas fa-rotate-left"></i> Reset filters</button></div>
-                <div class="backhaul-filter-grid">
-                    <label class="backhaul-field"><span>Search link / site</span><input id="backhaulUpgradeSearch" type="search" placeholder="Link name or site code"></label>
+                <div class="backhaul-filter-heading"><div><p class="eyebrow">STEP 1 · SELECT A LINK</p><strong>Search the loaded inventory</strong></div><button type="button" class="btn btn-outline" id="backhaulUpgradeReset"><i class="fas fa-rotate-left"></i> Reset filters</button></div>
+                <div class="backhaul-filter-search">
+                    <label class="backhaul-field"><span>Link or site</span><input id="backhaulUpgradeSearch" type="search" placeholder="Search by link name or site code"></label>
+                </div>
+                <details class="backhaul-filter-advanced">
+                    <summary><i class="fas fa-sliders" aria-hidden="true"></i> Advanced filters <span>Region, vendor, frequency and more</span></summary>
+                    <div class="backhaul-filter-grid">
                     <label class="backhaul-field"><span>Region</span><select id="backhaulUpgradeRegion"><option value="">All regions</option></select></label>
                     <label class="backhaul-field"><span>Wilaya</span><select id="backhaulUpgradeWilaya"><option value="">All Wilayas</option></select></label>
                     <label class="backhaul-field"><span>Vendor</span><select id="backhaulUpgradeVendor"><option value="">All vendors</option></select></label>
@@ -329,17 +367,19 @@
                     <label class="backhaul-field"><span>Congestion</span><select id="backhaulUpgradeCongestion"><option value="">All utilization</option></select></label>
                     <label class="backhaul-field"><span>Sort links</span><select id="backhaulUpgradeSort"><option value="name">Link name (A–Z)</option><option value="util-desc">Utilization (high–low)</option><option value="util-asc">Utilization (low–high)</option></select></label>
                     <label class="backhaul-filter-check"><input id="backhaulUpgradeMismatch" type="checkbox"><span>Frequency / CS mismatches only</span></label>
-                </div>
+                    </div>
+                </details>
                 <div class="backhaul-filter-result" id="backhaulUpgradeLinkCount" aria-live="polite">Load a link inventory to filter upgrade candidates.</div>
             </div>
             <div class="backhaul-fields backhaul-software-fields">
-                <label class="backhaul-field backhaul-upgrade-link"><span>Link to upgrade <span class="backhaul-software-band-chip" id="backhaulSoftwareBandChip"></span></span><select id="backhaulSoftwareLink"><option value="">Load a link inventory first</option></select></label>
+                <label class="backhaul-field backhaul-upgrade-link"><span>Site / link to upgrade <span class="backhaul-software-band-chip" id="backhaulSoftwareBandChip"></span></span><select id="backhaulSoftwareLink"><option value="">Load a link inventory first</option></select></label>
                 <label class="backhaul-field"><span>Channel spacing (MHz)</span><select id="backhaulSoftwareCs" disabled><option value="">Select a link</option></select></label>
                 <label class="backhaul-field"><span>Duplex channel</span><select id="backhaulSoftwareChannel" disabled><option value="">Select a channel spacing</option></select></label>
                 <label class="backhaul-field"><span>Modulation</span><select id="backhaulSoftwareMod" disabled><option value="">Select a link</option></select></label>
                 <label class="backhaul-field"><span>Observed busy-hour traffic demand (Mbit/s) <small>measured input; separate from radio capacity</small></span><input id="backhaulSoftwareDemand" type="number" min="0" step="1"></label>
                 <label class="backhaul-field"><span>Traffic measurement source / period</span><input id="backhaulSoftwareDemandSource" placeholder="Report, counter and measurement window"></label>
             </div>
+            <section id="backhaulSoftwareRecommendation" class="backhaul-software-recommendation hidden" aria-live="polite"></section>
             <div id="backhaulSoftwareOtaLayers" class="backhaul-ota-layers-container"></div>
             <div class="backhaul-alerts" id="backhaulSoftwareAlerts" aria-live="polite"></div>
             <div class="backhaul-config-compare">
@@ -377,12 +417,14 @@
     <!-- Congestion Statistics -->
     <div class="card hidden" id="congestionCard">
         <div class="card-title"><div><p class="eyebrow">CAPACITY PRESSURE</p><span><i class="fas fa-exclamation-triangle"></i> Congestion summary</span></div><span class="chart-note">Utilization bands</span></div>
-        <div class="stats-row" id="congestionStats">
+        <div class="stats-row" id="congestionStats" aria-label="Congestion statistics">
             <div class="stat-item"><div class="num" id="congNA">0</div><div class="label">No Traffic</div></div>
             <div class="stat-item"><div class="num" id="cong00">0</div><div class="label">00%-70%</div></div>
             <div class="stat-item"><div class="num" id="cong70">0</div><div class="label">70%-80%</div></div>
             <div class="stat-item"><div class="num" id="cong80">0</div><div class="label">80%-90%</div></div>
             <div class="stat-item"><div class="num" id="cong90">0</div><div class="label">90%-100%</div></div>
+            <div class="stat-item"><div class="num" id="congMissing">0</div><div class="label">No matching report</div></div>
+            <div class="stat-item"><div class="num" id="congUnknown">0</div><div class="label">Utilization unavailable</div></div>
             <div class="stat-item"><div class="num" id="congTotal">0</div><div class="label">Total Congested</div></div>
         </div>
         <div class="chart-wrap chart-wrap-short"><canvas id="congestionChart"></canvas></div>
@@ -395,16 +437,20 @@
             <div class="summary-content">
                 <p class="eyebrow">WILAYA DISTRIBUTION</p>
                 <span><i class="fas fa-chart-bar"></i> Links by BW utilization range</span>
+                <small class="chart-note">Region, vendor, and Wilaya filters update all overview totals and charts.</small>
             </div>
             <div class="wilaya-chart-controls">
-                <select id="regionChartFilter" title="Filter by region" aria-label="Filter by region">
+                <select id="regionChartFilter" title="Filter all overview results by region" aria-label="Filter all overview results by region">
                     <option value="">All Regions</option>
                     <option value="West">West</option>
                     <option value="Center">Center</option>
                     <option value="East">East</option>
                 </select>
+                <select id="wilayaChartVendorFilter" title="Filter all overview results by vendor" aria-label="Filter all overview results by vendor">
+                    <option value="">All Vendors</option>
+                </select>
                 <div class="custom-multiselect" id="wilayaChartMultiselect">
-                    <button type="button" class="multiselect-btn" id="wilayaChartDropdownBtn" aria-haspopup="true" aria-expanded="false" title="Filter by Wilayas">
+                    <button type="button" class="multiselect-btn" id="wilayaChartDropdownBtn" aria-haspopup="true" aria-expanded="false" title="Filter all overview results by Wilayas">
                         <span class="multiselect-label" id="wilayaChartDropdownLabel">All Wilayas</span>
                         <i class="fas fa-chevron-down multiselect-chevron"></i>
                     </button>
@@ -432,7 +478,7 @@
                 <button type="button" class="btn btn-outline scale-toggle-btn" id="wilayaScaleToggleBtn" title="Toggle chart scale">
                     <i class="fas fa-chart-bar" id="wilayaScaleIcon"></i> <span id="wilayaScaleLabel">Linear Scale</span>
                 </button>
-                <button type="button" class="btn btn-outline wilaya-chart-reset" id="wilayaChartResetBtn" title="Reset region and Wilaya filters">
+                <button type="button" class="btn btn-outline wilaya-chart-reset" id="wilayaChartResetBtn" title="Reset region, vendor and Wilaya filters">
                     <i class="fas fa-rotate-left" aria-hidden="true"></i> Reset filters
                 </button>
             </div>
@@ -553,12 +599,7 @@
         </div>
         <div class="card-grid" id="cardGrid"></div>
         <div class="table-wrap hidden" id="tableWrap">
-            <div class="table-responsive">
-                <table class="links-table" id="linksTable">
-                    <thead><tr><th class="th-expand"></th><th>Link Name</th><th>Vendor</th><th>Wilaya</th><th>Band</th><th>Frequency (MHz)</th><th>Protection</th><th>Type</th><th>Capacity</th><th>Tx / Rx Power</th><th>Radio Mode</th><th>BW Util</th><th>Drop</th><th>Rang</th><th class="th-backhaul">Upgrades</th><th>Copy</th></tr></thead>
-                    <tbody id="linksTableBody"></tbody>
-                </table>
-            </div>
+            <div id="linkTableApp" v-cloak></div>
         </div>
         <div id="pagination" class="pagination-controls"></div>
         <div id="cardEmpty" class="empty-state hidden">
@@ -578,10 +619,11 @@
             </div>
         </footer>
 </div>
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
-<script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
-<script src="{{ url_for('static', filename='js/app.js', v=45) }}"></script>
-<script src="{{ url_for('static', filename='js/backhaul_data.js', v=1) }}"></script>
-<script src="{{ url_for('static', filename='js/backhaul.js', v=8) }}"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js" integrity="sha384-WyOxWvTyr1QaMPfiPJSv76iReVthorl5uWlFtZPyK0IEB0hGzo9y5Bp9mYanr8Bu" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H" crossorigin="anonymous"></script>
+<script src="{{ url_for('static', filename='js/app.js', v=53) }}"></script>
+<script src="{{ url_for('static', filename='js/backhaul_data.js', v=2) }}"></script>
+<script src="{{ url_for('static', filename='js/backhaul.js', v=12) }}"></script>
+<script src="{{ url_for('static', filename='js/link_table.js', v=8) }}"></script>
 </body>
 </html>
