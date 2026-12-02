@@ -81,6 +81,9 @@
             vendorClass(row) {
                 return (row.vendor || 'Huawei') === 'Nokia' ? 'vendor-nokia' : 'vendor-huawei';
             },
+            typeClass(row) {
+                return row.type === 'PLA' ? 'pla' : 'port';
+            },
             radioMode(row) {
                 if (row.srcRadio && row.srcRadio.mod) {
                     return `${row.srcRadio.e1 || ''}E1, ${row.srcRadio.bw || ''} MHz, ${row.srcRadio.mod}`;
@@ -149,7 +152,7 @@
                             <th>Band</th>
                             <th>Protection</th>
                             <th>Capacity</th>
-                            <th>Radio mode</th>
+                            <th>Type / Radio mode</th>
                             <th>Tx / Rx power</th>
                             <th>Utilization</th>
                             <th>Drop</th>
@@ -180,7 +183,10 @@
                                 <td><span class="freq-badge" :class="frequencyInfo(row).cls">[[ frequencyInfo(row).label ]]</span></td>
                                 <td><span class="prot-badge">[[ row.protection || '1+0' ]]</span></td>
                                 <td>[[ capacity(row) ]]</td>
-                                <td class="td-radio">[[ radioMode(row) ]]</td>
+                                <td class="td-type-radio">
+                                    <span class="type-badge" :class="typeClass(row)">[[ row.type || '—' ]]</span>
+                                    <span class="td-radio">[[ radioMode(row) ]]</span>
+                                </td>
                                 <td class="td-power">
                                     <span>Tx: [[ power(row.srcTx) ]]</span>
                                     <span class="rx-power" :class="rxClass(row)">Rx: [[ power(row.srcRx) ]]</span>

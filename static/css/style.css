@@ -1033,7 +1033,8 @@ body {
 .links-table .td-link-name small, .links-table .congestion-status { display: block; margin-top: 3px; color: var(--text2); font-size: 9px; line-height: 1.25; }
 .links-table .td-link-name .link-endpoints { color: var(--text); font-size: 10px; }
 .links-table .link-endpoints i { padding: 0 2px; color: var(--text2); font-size: 8px; }
-.links-table .td-radio { font-size: 10px; }
+.links-table .td-type-radio .type-badge { margin-bottom: 3px; padding: 1px 5px; border-radius: 4px; font-size: 9px; }
+.links-table .td-radio { display: block; font-size: 10px; }
 .links-table .td-power span { display: block; white-space: nowrap; font-size: 10px; }
 .links-table .td-power .rx-power.rsl-excellent,
 .links-table .td-power .rx-power.rsl-good { color: #2e7d32; font-weight: 700; }
