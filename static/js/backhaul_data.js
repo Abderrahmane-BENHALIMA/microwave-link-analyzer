@@ -503,6 +503,15 @@ window.BackhaulEng = (() => {
         }
     }
 
+    function hasXpicConfiguration({ vendor, configuration, sourcePolarization, sinkPolarization } = {}) {
+        if (/\bXPIC\b/i.test(String(configuration || ''))) return true;
+        if (String(vendor || '').toLowerCase() === 'nokia') return false;
+        return [sourcePolarization, sinkPolarization].some(value => {
+            const polarization = String(value || '').trim().toUpperCase();
+            return Boolean(polarization) && !['—', '-', 'N/A', 'NA'].includes(polarization);
+        });
+    }
+
     function estimateCapacity({ csMHz, modulation, config, odu, xpicEnabled, caEnabled, vendor, model }) {
         const cs = Number(csMHz);
         const mod = parseModulation(modulation);
@@ -916,7 +925,7 @@ window.BackhaulEng = (() => {
         getOdu, getBoard, getRadio,
         equipmentNames, boardNames, ebandNames,
         parseModulation, modulationOrder,
-        estimateCapacity, carrierCountForConfig, meetsPlanningCapacity,
+        estimateCapacity, carrierCountForConfig, hasXpicConfiguration, meetsPlanningCapacity,
         checkConfiguration,
         evaluateSdb,
         checkNokiaFrequency, checkNokiaChannelSpacing, checkNokiaModulation, checkNokiaEndpoints,

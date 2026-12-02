@@ -23,7 +23,7 @@ from parser import (
 )
 
 
-APP_VERSION = '0.6.5-beta'
+APP_VERSION = '0.6.6-beta'
 
 
 def create_app() -> Flask:

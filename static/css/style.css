@@ -460,6 +460,7 @@ a { color: var(--accent); text-decoration: none; }
     text-align: center;
 }
 .freq-badge.seven { background: #8f2d2d; }
+.freq-badge.eleven { background: #00897b; }
 .freq-badge.dark { background: #1a237e; }
 .freq-badge.purple { background: #9c27b0; }
 .freq-badge.sky { background: #1e88e5; }
@@ -1187,6 +1188,7 @@ body {
 .gne-map-edge .circuit-card { fill: var(--surface); stroke: var(--border); }
 .gne-map-edge .frequency-swatch { stroke: none; }
 .gne-map-edge.freq-seven .frequency-swatch, .frequency-key.freq-seven { fill: #8f2d2d; background: #8f2d2d; }
+.gne-map-edge.freq-eleven .frequency-swatch, .frequency-key.freq-eleven { fill: #00897b; background: #00897b; }
 .gne-map-edge.freq-dark .frequency-swatch, .frequency-key.freq-dark { fill: #1a237e; background: #1a237e; }
 .gne-map-edge.freq-purple .frequency-swatch, .frequency-key.freq-purple { fill: #9c27b0; background: #9c27b0; }
 .gne-map-edge.freq-sky .frequency-swatch, .frequency-key.freq-sky { fill: #1e88e5; background: #1e88e5; }
@@ -1198,6 +1200,7 @@ body {
 .gne-map-edge .link-name-label { font-size: 9px; }
 .gne-map-edge .frequency-label { fill: var(--text2); font-size: 9px; font-weight: 600; }
 .gne-map-edge.freq-seven > .frequency-label { fill: #8f2d2d; }
+.gne-map-edge.freq-eleven > .frequency-label { fill: #00897b; }
 .gne-map-edge.freq-dark > .frequency-label { fill: #1a237e; }
 .gne-map-edge.freq-purple > .frequency-label { fill: #9c27b0; }
 .gne-map-edge.freq-sky > .frequency-label { fill: #1e88e5; }
@@ -1981,6 +1984,7 @@ body {
 /* Frequency color chips + fit markers */
 .backhaul-freq-chip { display: inline-block; padding: 1px 7px; border-radius: 999px; color: #fff; font-size: 9px; font-weight: 800; letter-spacing: .4px; vertical-align: middle; }
 .backhaul-freq-chip.freq-seven { background: #8f2d2d; }
+.backhaul-freq-chip.freq-eleven { background: #00897b; }
 .backhaul-freq-chip.freq-dark { background: #1a237e; }
 .backhaul-freq-chip.freq-green { background: #2e7d32; }
 .backhaul-freq-chip.freq-sky { background: #1e88e5; }

@@ -1,6 +1,6 @@
 # Microwave Link Analyzer — Djezzy Edition
 
-**Version:** 0.6.5-beta
+**Version:** 0.6.6-beta
 **Status:** Beta — active development; not version 1.0.
 
 The Microwave Link Analyzer is a Flask application for exploring microwave-link inventory, radio parameters, congestion, frequency plans, and microwave backhaul design. It accepts Huawei and Nokia exports and combines their data in a searchable dashboard, with optional route exploration and Excel export.
@@ -13,7 +13,7 @@ The frontend is delivered directly to the browser from pinned CDNs. It does not 
 
 - **Huawei MLR CSV** — reads link names, source and sink network elements and boards, level/capacity, reported and inferred frequencies, radio mode, Tx/Rx power, equipment, XPIC polarization, PLA/Port attributes, and protection data. Report metadata before the table header is skipped. Short link names can be reconstructed from their endpoints.
 - **Nokia Link Table workbook** — reads Nokia link and sub-link records, sites, zone, frequency band, Tx/Rx frequency, ODU, radio capacity, channel spacing, interface type, modulation, and link configuration. Empty sub-links are ignored and duplicate variants are removed.
-- **Huawei congestion workbook** — reads per-link utilization, throughput, drop, and congestion range from the report's `ALL` sheet. Five- and six-column layouts are supported.
+- **Huawei congestion workbook** — reads per-link utilization, throughput, drop, and congestion range from the report's `ALL` sheet. Five- and six-column layouts are supported. Missing drop/range values remain unknown; a link is classified as no-traffic only when both utilization and throughput are unavailable.
 - **Nokia NFM-P congestion workbook** — finds the `NFM-P Link Table` header, reads utilization and throughput, and calculates drop percentage from congestion counts when available.
 - **GNE In Service workbook** — reads in-service GNE records and site codes for route searches; planned-site data is not treated as active GNE inventory.
 - Uploads are available from the **Data & uploads** workspace. Upload validation and parser errors are returned to the user.
@@ -157,7 +157,7 @@ static/js/backhaul.js          Backhaul Design Studio and upgrade workspace
 
 ## Beta status
 
-This application is currently **0.6.5-beta**. It remains a beta release; the `1.0` release has not been declared. The **Backhaul Design Studio** has a separate **Alpha** status to show that the feature is still under testing. Its output requires engineering verification before it is used for deployment decisions.
+This application is currently **0.6.6-beta**. It remains a beta release; the `1.0` release has not been declared. The **Backhaul Design Studio** has a separate **Alpha** status to show that the feature is still under testing. Its output requires engineering verification before it is used for deployment decisions.
 
 ## Author
 

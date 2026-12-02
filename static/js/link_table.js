@@ -247,7 +247,7 @@
                                                     <div class="field"><dt class="label">Equipment</dt><dd class="value">[[ row.skEquip || '—' ]]</dd></div>
                                                     <div class="field"><dt class="label">Station</dt><dd class="value">[[ row.skStation || '—' ]]</dd></div>
                                                     <div class="field"><dt class="label">Frequency (MHz)</dt><dd class="value">[[ row.skFreqMHz || '—' ]]</dd></div>
-                                                    <div class="field"><dt class="label">Rx power</dt><dd class="value">[[ power(row.srcRx) ]]</dd></div>
+                                                    <div class="field"><dt class="label">Rx power</dt><dd class="value">[[ power(row.skRx) ]]</dd></div>
                                                 </dl>
                                             </section>
                                         </div>

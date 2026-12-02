@@ -159,6 +159,7 @@ async function restoreSavedFiles() {
 
 const freqColorMap = {
     '7':  { bg: '#8f2d2d', label: '7 GHz', cls: 'seven' },
+    '11': { bg: '#00897b', label: '11 GHz', cls: 'eleven' },
     '15': { bg: '#1a237e', label: '15 GHz', cls: 'dark' },
     '18': { bg: '#2e7d32', label: '18 GHz', cls: 'green' },
     '26': { bg: '#1e88e5', label: '26 GHz', cls: 'sky' },
@@ -166,7 +167,7 @@ const freqColorMap = {
     '42': { bg: '#795548', label: '42 GHz', cls: 'brown' },
     '81': { bg: '#f9a825', label: '80 GHz E-band', cls: 'yellow' },
 };
-const freqOrder = ['7', '15', '18', '26', '38', '42', '81'];
+const freqOrder = ['7', '11', '15', '18', '26', '38', '42', '81'];
 
 // ============================================================
 //  DOM REFS

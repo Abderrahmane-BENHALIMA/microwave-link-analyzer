@@ -2,6 +2,7 @@ from io import BytesIO
 from pathlib import Path
 
 import openpyxl
+import pytest
 
 from app import create_app
 from parser import add_ota_upgrade_plans, build_ota_upgrade_plan, find_gne_routes, get_freq_key, infer_freq_from_mhz, load_ota_frequency_plan, parse_congestion_excel, parse_csv_to_links, parse_gne_in_service_excel, parse_nokia_congestion_excel, parse_nokia_link_table, resolve_link_frequency_pair, resolve_station_types
@@ -11,14 +12,20 @@ MLR_REPORT = DATA_DIR / 'Microwave Link Report_11-09-2026_02-53-54.csv'
 GNE_WORKBOOK = DATA_DIR / 'GNE global In service & Planned.xlsx'
 
 
+def require_local_fixtures(*paths):
+    missing = [path.name for path in paths if not path.is_file()]
+    if missing:
+        pytest.skip(f"Requires local-only report fixture(s): {', '.join(missing)}")
+
+
 def test_create_app_sets_safe_default_config():
     app = create_app()
     assert app is not None
     assert app.config["JSON_SORT_KEYS"] is False
     assert app.config["MAX_CONTENT_LENGTH"] == 16 * 1024 * 1024
-    assert app.config["APP_VERSION"] == "0.6.5-beta"
+    assert app.config["APP_VERSION"] == "0.6.6-beta"
     html = app.test_client().get("/").get_data(as_text=True)
-    assert "v0.6.5-beta" in html
+    assert "v0.6.6-beta" in html
     assert '<h2 class="backhaul-title">Backhaul Design Studio' in html
     assert 'title="Alpha version under testing">Alpha</span>' in html
     assert '<select id="wilayaChartVendorFilter"' in html
@@ -230,6 +237,7 @@ def test_parse_gne_in_service_accepts_core_site_header_typo():
 
 
 def test_gne_routes_find_the_supplied_o29x004_to_o29t112_path():
+    require_local_fixtures(MLR_REPORT, GNE_WORKBOOK)
     links = parse_csv_to_links(MLR_REPORT.read_text(encoding='utf-8-sig'))
     gnes = parse_gne_in_service_excel(GNE_WORKBOOK.read_bytes())
 
@@ -425,6 +433,7 @@ def test_gne_route_stops_at_first_gne_instead_of_continuing_downstream():
 
 
 def test_o29x051_stops_at_direct_gne_and_uses_supplied_congestion():
+    require_local_fixtures(MLR_REPORT, GNE_WORKBOOK, Path('cong.xlsx'))
     links = parse_csv_to_links(MLR_REPORT.read_text(encoding='utf-8-sig'))
     congestion = parse_congestion_excel(Path('cong.xlsx').read_bytes())
     congestion_by_name = {
@@ -446,6 +455,7 @@ def test_o29x051_stops_at_direct_gne_and_uses_supplied_congestion():
 
 
 def test_o29s471_to_o29x124_parallel_links_keep_separate_metrics_and_frequency():
+    require_local_fixtures(MLR_REPORT, Path('cong.xlsx'))
     links = parse_csv_to_links(MLR_REPORT.read_text(encoding='utf-8-sig'))
     parallel_links = [
         link for link in links
@@ -495,6 +505,7 @@ def test_o29s471_to_o29x124_parallel_links_keep_separate_metrics_and_frequency()
 
 
 def test_o45x060_long_route_includes_the_expected_naama_relays():
+    require_local_fixtures(MLR_REPORT, GNE_WORKBOOK)
     links = parse_csv_to_links(MLR_REPORT.read_text(encoding='utf-8-sig'))
     gnes = parse_gne_in_service_excel(GNE_WORKBOOK.read_bytes())
 
@@ -551,7 +562,7 @@ def test_parse_congestion_excel_uses_positions_for_five_columns_and_defaults_dro
     assert len(data['links']) == 5
     assert data['links'][0]['linkName'] == 'A16X746-A16X055'
     assert data['links'][0]['bwUtil'] == 100
-    assert data['links'][0]['drop'] == 0
+    assert data['links'][0]['drop'] is None
     assert data['links'][0]['rang'] == '[90%-100%]'
 
 
@@ -578,6 +589,62 @@ def test_parse_congestion_excel_uses_positions_for_six_columns():
     assert data['links'][0]['bwKbps'] == 2400
     assert data['links'][0]['drop'] == 6.25
     assert data['links'][0]['rang'] == '90-100%'
+
+
+def test_parse_congestion_excel_five_columns_preserves_active_data_with_missing_range():
+    file_bytes = make_congestion_workbook([
+        ['Wilaya', 'Link Name', 'BW', 'Kbps', 'Range'],
+        ['Algiers', 'A01-LINK', '85', '2400', ''],
+    ])
+
+    data = parse_congestion_excel(file_bytes)
+    link = data['links'][0]
+
+    assert link['isNoTraffic'] is False
+    assert link['bwUtil'] == 85
+    assert link['bwKbps'] == 2400
+    assert link['drop'] is None
+    assert link['rang'] is None
+    summary = next(iter(data['summary'].values()))
+    assert summary['80-90%'] == 1
+    assert summary['No traffic'] == 0
+
+
+def test_parse_congestion_excel_six_columns_keeps_missing_drop_and_range_unknown():
+    file_bytes = make_congestion_workbook([
+        ['Wilaya', 'Link Name', 'BW', 'Kbps', 'Drop', 'Range'],
+        ['Algiers', 'A02-LINK', '85', '2400', '', ''],
+    ])
+
+    data = parse_congestion_excel(file_bytes)
+    link = data['links'][0]
+
+    assert link['isNoTraffic'] is False
+    assert link['bwUtil'] == 85
+    assert link['bwKbps'] == 2400
+    assert link['drop'] is None
+    assert link['rang'] is None
+    summary = next(iter(data['summary'].values()))
+    assert summary['80-90%'] == 1
+    assert summary['No traffic'] == 0
+
+
+def test_parse_congestion_excel_keeps_utilization_unavailable_separate_from_no_traffic():
+    file_bytes = make_congestion_workbook([
+        ['Wilaya', 'Link Name', 'BW', 'Kbps', 'Drop', 'Range'],
+        ['Algiers', 'A03-LINK', '', '2400', '', ''],
+    ])
+
+    data = parse_congestion_excel(file_bytes)
+    link = data['links'][0]
+
+    assert link['isNoTraffic'] is False
+    assert link['bwUtil'] is None
+    assert link['bwKbps'] == 2400
+    assert link['rang'] is None
+    summary = next(iter(data['summary'].values()))
+    assert summary['Utilization unavailable'] == 1
+    assert summary['No traffic'] == 0
 
 
 def test_parse_nokia_link_table_filters_empty_sub_links_and_deduplicates_variants():
@@ -614,6 +681,34 @@ def test_parse_nokia_link_table_filters_empty_sub_links_and_deduplicates_variant
     assert links[1]['srcRadio']['bw'] == 112.0
     add_ota_upgrade_plans(links, 'Frequencies_OTA.csv')
     assert links[0]['otaPlan']['current'] == {'low': 38094.0, 'high': 39354.0, 'cs': 56.0}
+
+
+def test_parse_nokia_link_table_does_not_treat_link_configuration_as_xpic_polarization():
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = 'Link Table'
+    sheet.append([
+        'Zone', 'Link Name', 'Sub Link Name', 'Site Name A', 'Site Name B',
+        'Frequency Bands', 'ODU Type', 'Radio Capacity Mbps',
+        'Reference Channel Spacing (MHz)', 'Tx Frequency (KHz)',
+        'Rx Frequency (KHz)', 'Interface Type', 'Link Configuration',
+        'Enabled Modulations',
+    ])
+    for index, configuration in enumerate(['1+0', '1+1', '2+0', '2+0 XPIC']):
+        sheet.append([
+            'Laghouat', f'L{index}<>L{index + 1}', f'Sublink {index}',
+            f'L{index}', f'L{index + 1}', '38 Ghz', 'MPT-HLs', '157.739',
+            '56', '38094000', '39354000', 'Port', configuration, 'QAM',
+        ])
+    output = BytesIO()
+    workbook.save(output)
+
+    links = parse_nokia_link_table(output.getvalue())
+
+    assert [link['nokiaConfig'] for link in links] == ['1+0', '1+1', '2+0', '2+0 XPIC']
+    assert [link['protection'] for link in links] == ['1+0', '1+1', '2+0', '2+0 XPIC']
+    assert all(link['srcXPICPolarization'] is None for link in links)
+    assert all(link['skXPICPolarization'] is None for link in links)
 
 
 def test_parse_nokia_link_table_treats_25ghz_as_26ghz_band():
