@@ -979,8 +979,8 @@ def parse_nokia_link_table(file_bytes):
             'skEquip': value(row, 'ODU Type') or '—',
             'srcStation': '—',
             'skStation': '—',
-            'srcXPICPolarization': config or '—',
-            'skXPICPolarization': config or '—',
+            'srcXPICPolarization': None,
+            'skXPICPolarization': None,
             'srcRadio': {'e1': None, 'bw': channel_spacing, 'mod': modulation or None},
             'skRadio': {'e1': None, 'bw': channel_spacing, 'mod': modulation or None},
             'type': 'Port' if interface_type.casefold() == 'port' else interface_type or '—',
@@ -1585,14 +1585,14 @@ def parse_congestion_excel(file_bytes):
             raw_wilaya = str(row[0] if pd.notna(row[0]) else '').strip()
             raw_util = str(row[2] if pd.notna(row[2]) else '').strip()
             raw_kbps = str(row[3] if pd.notna(row[3]) else '').strip()
-            raw_drop = str(row[4] if has_drop_column and pd.notna(row[4]) else ('0.0' if not has_drop_column else '')).strip()
+            raw_drop = str(row[4] if has_drop_column and pd.notna(row[4]) else '').strip()
             raw_rang = str(row[5] if has_drop_column and pd.notna(row[5]) else (row[4] if pd.notna(row[4]) else '')).strip()
 
             parsed_util = parse_float(raw_util)
             parsed_kbps = parse_float(raw_kbps)
             parsed_drop = parse_float(raw_drop)
 
-            is_no_traffic = is_na_token(raw_util) or is_na_token(raw_kbps) or (has_drop_column and is_na_token(raw_drop)) or is_na_token(raw_rang) or parsed_util is None
+            is_no_traffic = parsed_util is None and parsed_kbps is None
 
             derived_wilaya = get_wilaya_from_link_name(link_name, wilayas_map) or (normalize_wilaya_name(raw_wilaya) if raw_wilaya else '—') or '—'
 
@@ -1603,7 +1603,7 @@ def parse_congestion_excel(file_bytes):
                 rang_val = 'No traffic recorded'
             else:
                 bw_util_val = parsed_util
-                bw_kbps_val = parsed_kbps if parsed_kbps is not None else 0.0
+                bw_kbps_val = parsed_kbps
                 if has_drop_column and parsed_drop is not None:
                     if parsed_drop <= 48:
                         drop_val = round(parsed_drop / 48 * 100, 2)
@@ -1612,19 +1612,12 @@ def parse_congestion_excel(file_bytes):
                 elif parsed_drop is not None:
                     drop_val = round(parsed_drop, 2)
                 else:
-                    drop_val = 0.0
+                    drop_val = None
 
                 if raw_rang and not is_na_token(raw_rang):
                     rang_val = raw_rang
                 else:
-                    if bw_util_val >= 90:
-                        rang_val = '[90%-100%]'
-                    elif bw_util_val >= 80:
-                        rang_val = '[80%-90%]'
-                    elif bw_util_val >= 70:
-                        rang_val = '[70%-80%]'
-                    else:
-                        rang_val = '[00%-70%]'
+                    rang_val = None
 
             raw_rows.append({
                 'wilaya': derived_wilaya,
@@ -1649,13 +1642,18 @@ def parse_congestion_excel(file_bytes):
             is_no_traffic = link.get('isNoTraffic', False)
             
             if wilaya not in wilaya_stats:
-                wilaya_stats[wilaya] = {'No traffic': 0, '70-80%': 0, '80-90%': 0, '90-100%': 0, 'total': 0}
+                wilaya_stats[wilaya] = {
+                    'No traffic': 0, '70-80%': 0, '80-90%': 0,
+                    '90-100%': 0, 'Utilization unavailable': 0, 'total': 0,
+                }
             
             wilaya_stats[wilaya]['total'] += 1
             
             # Categorize by BW utilization range
-            if is_no_traffic or bw_util == 'NA' or bw_util is None:
+            if is_no_traffic:
                 wilaya_stats[wilaya]['No traffic'] += 1
+            elif bw_util == 'NA' or bw_util is None:
+                wilaya_stats[wilaya]['Utilization unavailable'] += 1
             else:
                 try:
                     util = float(bw_util)
@@ -1666,7 +1664,7 @@ def parse_congestion_excel(file_bytes):
                     elif 90 <= util <= 100:
                         wilaya_stats[wilaya]['90-100%'] += 1
                 except (ValueError, TypeError):
-                    wilaya_stats[wilaya]['No traffic'] += 1
+                    wilaya_stats[wilaya]['Utilization unavailable'] += 1
         
         # Convert to summary_data format
         for wilaya, stats in wilaya_stats.items():
@@ -1675,17 +1673,22 @@ def parse_congestion_excel(file_bytes):
                 '70-80%': stats['70-80%'],
                 '80-90%': stats['80-90%'],
                 '90-100%': stats['90-100%'],
+                'Utilization unavailable': stats['Utilization unavailable'],
                 'total': stats['total']
             }
         
         # Calculate grand total if multiple wilayas exist
         if summary_data and len(summary_data) > 1:
-            total_general = {'No traffic': 0, '70-80%': 0, '80-90%': 0, '90-100%': 0, 'total': 0}
+            total_general = {
+                'No traffic': 0, '70-80%': 0, '80-90%': 0,
+                '90-100%': 0, 'Utilization unavailable': 0, 'total': 0,
+            }
             for stats in summary_data.values():
                 total_general['No traffic'] += stats.get('No traffic', 0)
                 total_general['70-80%'] += stats.get('70-80%', 0)
                 total_general['80-90%'] += stats.get('80-90%', 0)
                 total_general['90-100%'] += stats.get('90-100%', 0)
+                total_general['Utilization unavailable'] += stats.get('Utilization unavailable', 0)
                 total_general['total'] += stats.get('total', 0)
             summary_data['Total général'] = total_general
 

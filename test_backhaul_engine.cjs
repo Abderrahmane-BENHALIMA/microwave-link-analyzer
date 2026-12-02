@@ -66,6 +66,29 @@ test('protection, carrier aggregation and XPIC configurations are distinct', () 
     assert.equal(ENG.carrierCountForConfig('CA').carriers, null);
 });
 
+test('Nokia XPIC detection uses its explicit configuration rather than a non-XPIC config string', () => {
+    for (const configuration of ['1+0', '1+1', '2+0']) {
+        assert.equal(ENG.hasXpicConfiguration({
+            vendor: 'Nokia',
+            configuration,
+            sourcePolarization: null,
+            sinkPolarization: null,
+        }), false);
+    }
+    assert.equal(ENG.hasXpicConfiguration({
+        vendor: 'Nokia',
+        configuration: '2+0 XPIC',
+        sourcePolarization: null,
+        sinkPolarization: null,
+    }), true);
+    assert.equal(ENG.hasXpicConfiguration({
+        vendor: 'Huawei',
+        configuration: '1+0',
+        sourcePolarization: ' ',
+        sinkPolarization: 'N/A',
+    }), false);
+});
+
 test('unknown software and license dependencies prevent a GREEN configuration', () => {
     const result = ENG.checkConfiguration({
         vendor: 'Huawei', model: 'XMC-2', board: 'ISM 10', ifMode: '',

@@ -460,6 +460,7 @@ a { color: var(--accent); text-decoration: none; }
     text-align: center;
 }
 .freq-badge.seven { background: #8f2d2d; }
+.freq-badge.eleven { background: #00897b; }
 .freq-badge.dark { background: #1a237e; }
 .freq-badge.purple { background: #9c27b0; }
 .freq-badge.sky { background: #1e88e5; }
@@ -1033,6 +1034,10 @@ body {
 .links-table .td-link-name small, .links-table .congestion-status { display: block; margin-top: 3px; color: var(--text2); font-size: 9px; line-height: 1.25; }
 .links-table .td-link-name .link-endpoints { color: var(--text); font-size: 10px; }
 .links-table .link-endpoints i { padding: 0 2px; color: var(--text2); font-size: 8px; }
+.links-table .td-link-name .table-frequency-pair { display: flex; flex-wrap: wrap; gap: 1px 8px; color: var(--text2); font-size: 9px; }
+.links-table .table-frequency-pair > span { min-width: 0; }
+.links-table .table-frequency-pair .frequency-predicted { padding: 0 3px; }
+.links-table .td-link-name .link-meta { overflow-wrap: anywhere; }
 .links-table .td-type-radio .type-badge { margin-bottom: 3px; padding: 1px 5px; border-radius: 4px; font-size: 9px; }
 .links-table .td-radio { display: block; font-size: 10px; }
 .links-table .td-power span { display: block; white-space: nowrap; font-size: 10px; }
@@ -1042,6 +1047,12 @@ body {
 .links-table .td-power .rx-power.rsl-weak { color: #e67e22; font-weight: 700; }
 .links-table .td-power .rx-power.rsl-poor { color: #c62828; font-weight: 700; }
 .links-table .td-power .rx-power.rsl-na { color: var(--text2); }
+.link-card .rx-power.rsl-excellent,
+.link-card .rx-power.rsl-good { color: #2e7d32; font-weight: 700; }
+.link-card .rx-power.rsl-fair { color: #9a7a00; font-weight: 700; }
+.link-card .rx-power.rsl-weak { color: #e67e22; font-weight: 700; }
+.link-card .rx-power.rsl-poor { color: #c62828; font-weight: 700; }
+.link-card .rx-power.rsl-na { color: var(--text2); }
 .links-table .link-meta .vendor-badge { margin-right: 2px; vertical-align: baseline; }
 .links-table .freq-badge, .links-table .prot-badge { display: inline-block; max-width: 100%; white-space: normal; font-size: 10px; line-height: 1.2; }
 .links-table .td-actions { text-align: center; }
@@ -1187,6 +1198,7 @@ body {
 .gne-map-edge .circuit-card { fill: var(--surface); stroke: var(--border); }
 .gne-map-edge .frequency-swatch { stroke: none; }
 .gne-map-edge.freq-seven .frequency-swatch, .frequency-key.freq-seven { fill: #8f2d2d; background: #8f2d2d; }
+.gne-map-edge.freq-eleven .frequency-swatch, .frequency-key.freq-eleven { fill: #00897b; background: #00897b; }
 .gne-map-edge.freq-dark .frequency-swatch, .frequency-key.freq-dark { fill: #1a237e; background: #1a237e; }
 .gne-map-edge.freq-purple .frequency-swatch, .frequency-key.freq-purple { fill: #9c27b0; background: #9c27b0; }
 .gne-map-edge.freq-sky .frequency-swatch, .frequency-key.freq-sky { fill: #1e88e5; background: #1e88e5; }
@@ -1198,6 +1210,7 @@ body {
 .gne-map-edge .link-name-label { font-size: 9px; }
 .gne-map-edge .frequency-label { fill: var(--text2); font-size: 9px; font-weight: 600; }
 .gne-map-edge.freq-seven > .frequency-label { fill: #8f2d2d; }
+.gne-map-edge.freq-eleven > .frequency-label { fill: #00897b; }
 .gne-map-edge.freq-dark > .frequency-label { fill: #1a237e; }
 .gne-map-edge.freq-purple > .frequency-label { fill: #9c27b0; }
 .gne-map-edge.freq-sky > .frequency-label { fill: #1e88e5; }
@@ -1981,6 +1994,7 @@ body {
 /* Frequency color chips + fit markers */
 .backhaul-freq-chip { display: inline-block; padding: 1px 7px; border-radius: 999px; color: #fff; font-size: 9px; font-weight: 800; letter-spacing: .4px; vertical-align: middle; }
 .backhaul-freq-chip.freq-seven { background: #8f2d2d; }
+.backhaul-freq-chip.freq-eleven { background: #00897b; }
 .backhaul-freq-chip.freq-dark { background: #1a237e; }
 .backhaul-freq-chip.freq-green { background: #2e7d32; }
 .backhaul-freq-chip.freq-sky { background: #1e88e5; }
@@ -2103,3 +2117,8 @@ body {
 [data-theme="dark"] .links-table .td-power .rx-power.rsl-fair { color: #fbbf24; }
 [data-theme="dark"] .links-table .td-power .rx-power.rsl-weak { color: #fb923c; }
 [data-theme="dark"] .links-table .td-power .rx-power.rsl-poor { color: #f87171; }
+[data-theme="dark"] .link-card .rx-power.rsl-excellent { color: #4ade80; }
+[data-theme="dark"] .link-card .rx-power.rsl-good { color: #a3e635; }
+[data-theme="dark"] .link-card .rx-power.rsl-fair { color: #fbbf24; }
+[data-theme="dark"] .link-card .rx-power.rsl-weak { color: #fb923c; }
+[data-theme="dark"] .link-card .rx-power.rsl-poor { color: #f87171; }

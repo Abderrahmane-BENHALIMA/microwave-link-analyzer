@@ -30,6 +30,14 @@
                 if (row.skFreqPredicted) notes.push('Sink frequency is predicted; not found in the MLR');
                 return notes.join('; ') || 'No frequency or channel-spacing mismatch flagged';
             },
+            frequencyValue(row, endpoint) {
+                const isSource = endpoint === 'source';
+                return window.renderFrequencyValue(
+                    (isSource ? row.srcFreqMHz : row.skFreqMHz) || '—',
+                    isSource ? row.srcFreqPredicted : row.skFreqPredicted,
+                    true
+                );
+            },
             congestionValue(row, field) {
                 const congestion = row.congestion;
                 if (!congestion) return '—';
@@ -177,6 +185,10 @@
                                                 :title="frequencyNotes(row)" aria-label="Frequency mismatch">⚠</span>
                                         </strong>
                                         <small class="link-endpoints">[[ row.srcNE || '—' ]] <i class="fas fa-arrow-right" aria-hidden="true"></i> [[ row.sinkNE || '—' ]]</small>
+                                        <small class="table-frequency-pair" :title="frequencyNotes(row)">
+                                            <span>Src <span v-html="frequencyValue(row, 'source')"></span></span>
+                                            <span>Sink <span v-html="frequencyValue(row, 'sink')"></span></span>
+                                        </small>
                                         <small class="link-meta"><span class="vendor-badge" :class="vendorClass(row)">[[ row.vendor || 'Huawei' ]]</span> · [[ row.wilaya || 'Wilaya unknown' ]]<span v-if="row.subLinkName"> · Sub-link [[ row.subLinkName ]]</span></small>
                                     </div>
                                 </td>
@@ -247,7 +259,7 @@
                                                     <div class="field"><dt class="label">Equipment</dt><dd class="value">[[ row.skEquip || '—' ]]</dd></div>
                                                     <div class="field"><dt class="label">Station</dt><dd class="value">[[ row.skStation || '—' ]]</dd></div>
                                                     <div class="field"><dt class="label">Frequency (MHz)</dt><dd class="value">[[ row.skFreqMHz || '—' ]]</dd></div>
-                                                    <div class="field"><dt class="label">Rx power</dt><dd class="value">[[ power(row.srcRx) ]]</dd></div>
+                                                    <div class="field"><dt class="label">Rx power</dt><dd class="value">[[ power(row.skRx) ]]</dd></div>
                                                 </dl>
                                             </section>
                                         </div>

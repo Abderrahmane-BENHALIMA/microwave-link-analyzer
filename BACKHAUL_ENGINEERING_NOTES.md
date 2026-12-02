@@ -11,6 +11,11 @@ The app contains a data-driven equipment ruleset in `static/js/backhaul_data.js`
 | File | Change | Effect |
 | --- | --- | --- |
 | `parser.py` | Normalize 11 GHz and 10.6–11.799 GHz NE frequency values to band 11. | Enables 11 GHz frequency inference and OTA plan attachment. |
+| `parser.py`, `static/js/backhaul.js`, `static/js/backhaul_data.js` | Keep Nokia link configuration separate from XPIC polarization; identify XPIC only from an explicit XPIC configuration for Nokia. | Prevents `1+0`, `1+1` and `2+0` Nokia configurations from being counted as XPIC in capacity and upgrade checks. |
+| `static/js/app.js`, `static/js/backhaul.js`, `static/css/style.css` | Add 11 GHz to dashboard ordering, labels, color classes and Backhaul frequency chips. | Keeps 11 GHz visible and consistently styled in frontend filters, charts and design views. |
+| `static/js/backhaul.js` | Keep candidate bands when the distance reference has no antenna row or no listed dish covers the entered distance; show explicit antenna-sizing and Pathloss verification guidance. | Missing planning references are treated as unknown, not as proof that a band is infeasible. |
+| `static/js/link_table.js` | Show sink receive power from the sink endpoint field. | Prevents expanded sink details from repeating source receive power. |
+| `parser.py`, `test_freq_analysis.py` | Keep missing congestion drop/range fields unknown and separate unavailable utilization from no traffic. | Preserves valid utilization and throughput when optional report fields are blank. |
 | `static/js/backhaul_data.js` | Add a structured SDB evaluator that distinguishes unsupported vendor combinations, missing input, verified input, capacities, and common-band fallback. Parse BPSK separately from QPSK. | Prevents BPSK from being lost and prevents an equipment pair alone from being labelled a verified SDB solution. |
 | `static/js/backhaul.js` | Remove generic RSL modulation recommendations and radio-level-as-demand comparisons. Require endpoint-aware coordination before a channel can be applied. Distance recommendations now list common-band candidates only; E-band is never a standalone candidate, and distance does not bias toward higher bands. | Prevents false RSL/fade-margin claims and radio-capacity-as-demand comparisons; removes automatic channel fallback on conflict/missing endpoints; directs extra-capacity designs to SDB with a common-band fallback. |
 | `static/js/backhaul.js`, `templates/index.html` | Add explicit software-upgrade busy-hour demand and source/period inputs. | Compares that separately entered measurement only against a labelled planning estimate; never derives demand from link level, radio capacity or neighboring links. |
@@ -72,11 +77,9 @@ No numerical engineering example is asserted here because the required model-spe
 
 ## Test report
 
-Baseline before changes: `python -m pytest -q` reported 38 passed, 4 failed. The failures depended on absent fixture files (`MLR.csv`, `GNE global.xlsx`, `cong.xlsx`).
+Current clean-checkout validation: `python -m pytest -q` reports 45 passed and 4 skipped because the local-only MLR, GNE and congestion workbooks are not distributed with the repository. Those route integration tests run when the fixtures are available. The focused parser/version regressions pass 10/10. Python compile checks and `git diff --check` pass.
 
-Final after the latest SDB and recommendation changes: `python -m pytest -q` reported 41 passed, 4 failed. The same four GNE/congestion tests still cannot run because those fixture files are absent. The four existing tests were not removed or weakened. `python -m compileall -q app.py parser.py` completed successfully and `git diff --check` passed.
-
-The focused JavaScript engine suite `node --test test_backhaul_engine.cjs` passes 9/9 using a temporary Node 22.23.4 runtime outside the project; both Backhaul JavaScript files pass Node syntax checks. It covers modulation/configuration distinctions, unknown dependencies and bands, known hardware/band rejection, SDB vendor rejection, source-backed capacity/fallback, and endpoint-pair mismatch. `test_alpha_design.py`, `test_freq_analysis.py`, and the engine suite cover SDB UI presence, E-band raster exposure, and 11 GHz normalization. Browser-level UI behavior and full RSL/upgrade interaction flows are not covered by an automated browser test in this environment.
+The focused JavaScript engine suite `node --test test_backhaul_engine.cjs` passes 11/11 using the available Node 22.23.4 runtime; `backhaul.js`, `backhaul_data.js`, `app.js`, and `link_table.js` pass Node syntax checks. The suite now covers Nokia XPIC detection for ordinary and explicitly XPIC configurations, in addition to modulation/configuration distinctions, unknown dependencies and bands, hardware/band rejection, SDB vendor rejection, source-backed capacity/fallback, and endpoint-pair mismatch. Browser-level UI behavior and full RSL/upgrade interaction flows are not covered by an automated browser test in this environment.
 
 ## Remaining limitations
 

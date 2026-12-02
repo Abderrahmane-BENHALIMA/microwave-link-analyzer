@@ -58,7 +58,7 @@
         })[character]);
     }
 
-    const BACKHAUL_FREQ_CLS = { 7: 'seven', 15: 'dark', 18: 'green', 26: 'sky', 38: 'purple', 42: 'brown', 80: 'yellow', 81: 'yellow' };
+    const BACKHAUL_FREQ_CLS = { 7: 'seven', 11: 'eleven', 15: 'dark', 18: 'green', 26: 'sky', 38: 'purple', 42: 'brown', 80: 'yellow', 81: 'yellow' };
     function backhaulFreqChip(text) {
         const match = String(text ?? '').match(/[0-9]+(?:\.[0-9]+)?/);
         if (!match) return backhaulEscape(text);
@@ -104,6 +104,15 @@
 
     function linkProtection(link) {
         return String(link?.protection || link?.nokiaConfig || '1+0').trim();
+    }
+
+    function linkHasXpicConfiguration(link) {
+        return ENG?.hasXpicConfiguration({
+            vendor: link?.vendor,
+            configuration: [link?.protection, link?.nokiaConfig].filter(Boolean).join(' ') || '1+0',
+            sourcePolarization: link?.srcXPICPolarization,
+            sinkPolarization: link?.skXPICPolarization,
+        }) || false;
     }
 
     function linkCongestion(link) {
@@ -330,8 +339,7 @@
             // E-band is an SDB member, never a standalone distance recommendation.
             if (frequency == null || frequency >= 70) return [];
             const antennaSizes = antennaReference[frequency] || [];
-            const dish = antennaSizes.find(size => distance <= size.maxKm);
-            if (!dish) return [];
+            const dish = antennaSizes.find(size => distance <= size.maxKm) || null;
 
             const pick = pickChannelSpacing(band, ctx, requiredCapacity, traffic);
             if (pick.cs == null) return [];
@@ -352,6 +360,11 @@
                 band,
                 frequency,
                 dish,
+                antennaGuidance: dish
+                    ? `${dish.size.toFixed(1)} m MW reference (limit ${dish.maxKm} km); confirm antenna and path in Pathloss.`
+                    : antennaSizes.length
+                        ? `No listed reference dish covers ${distance} km; this does not prove infeasibility. Verify antenna sizing and link budget in Pathloss.`
+                        : `No antenna-distance reference is loaded for ${frequency} GHz. Treat as a candidate requiring antenna sizing and Pathloss verification.`,
                 cs: pick.cs,
                 channels,
                 clearChannels,
@@ -372,7 +385,7 @@
             const br = b.status === 'RED' ? 2 : b.status === 'GREEN' ? 0 : 1;
             const am = a.meets === false ? 1 : 0;
             const bm = b.meets === false ? 1 : 0;
-            return ac - bc || ar - br || am - bm || a.dish.size - b.dish.size || a.frequency - b.frequency;
+            return ac - bc || ar - br || am - bm || (a.dish?.size ?? Infinity) - (b.dish?.size ?? Infinity) || a.frequency - b.frequency;
         });
         return { distance, traffic, rows, requiredCapacity, ctx };
     }
@@ -389,8 +402,8 @@
         }
         if (!rows.length) {
             output.className = 'backhaul-distance-recommendations backhaul-recommendations-warning';
-            output.innerHTML = `<strong><i class="fas fa-triangle-exclamation"></i> No MW-reference design fits ${backhaulEscape(distance)} km</strong>
-                <span>The MW PHP reference has no suitable antenna/CS row for this distance and traffic class. Consider a lower band, larger engineered antenna, another hop/path, or a full link budget. The 7 and 11 GHz OTA plans do not have antenna limits in that reference.</span>`;
+            output.innerHTML = `<strong><i class="fas fa-triangle-exclamation"></i> No preliminary candidate could be assembled for ${backhaulEscape(distance)} km</strong>
+                <span>No candidate channel spacing was available for the selected inputs in the loaded OTA plan. This does not establish that a band is infeasible; review the band plan and complete antenna sizing and link-budget checks in Pathloss.</span>`;
             return;
         }
 
@@ -437,13 +450,14 @@
                 <summary>
                     <span class="backhaul-rec-rank">${index === 0 ? 'Top preliminary candidate' : `Candidate ${index + 1}`}</span>
                     <strong>${backhaulFreqChip(row.band.name)}</strong>
-                    <span class="backhaul-rec-meta">${row.dish.size.toFixed(1)} m · CS ${row.cs} MHz${estValue != null ? ` · ~${estValue} Mbit/s${meetsText}` : ''}</span>
+                        <span class="backhaul-rec-meta">${row.dish ? `${row.dish.size.toFixed(1)} m reference` : 'Antenna sizing required'} · CS ${row.cs} MHz${estValue != null ? ` · ~${estValue} Mbit/s${meetsText}` : ''}</span>
                     ${statusBadge(row.status)}
                     <i class="fas fa-chevron-down backhaul-rec-chevron" aria-hidden="true"></i>
                 </summary>
                 <div class="backhaul-rec-body">
                     <div><b>Traffic / CS:</b> ${backhaulEscape(traffic.description)} · ${row.cs} MHz
                         <small>${backhaulEscape(csBasis(row))}${backhaulEscape(capacityText(row))}</small></div>
+                    <div><b>Antenna / reach:</b> ${backhaulEscape(row.antennaGuidance)}</div>
                     <div><b>OTA frequency candidates:</b> ${backhaulEscape(channelText || 'No channel listed')}${!row.coordinationKnown ? ' · enter both endpoints before a channel can be recommended' : row.clearChannels.length === 0 ? ' · no conflict-free pair found in loaded inventory' : ''}</div>
                     <div><b>Equipment to verify:</b> ${backhaulEscape(equipmentText)}</div>
                     ${row.preferredChannel && !hardIncompatible ? `<button type="button" class="btn btn-outline backhaul-recommendation-apply" data-backhaul-apply
@@ -528,7 +542,7 @@
         } else {
             const largest = sizes[sizes.length - 1];
             output.className = 'backhaul-antenna-recommendation blocked';
-            output.innerHTML = `<i class="fas fa-triangle-exclamation"></i><span><strong>No listed reference dish covers ${distance} km at ${backhaulFreqChip(band.name)}.</strong> Largest listed size is ${largest.size.toFixed(1)} m (reference limit ${largest.maxKm} km); perform a link-budget study and consider another band or path design.</span>`;
+            output.innerHTML = `<i class="fas fa-triangle-exclamation"></i><span><strong>No listed reference dish covers ${distance} km at ${backhaulFreqChip(band.name)}.</strong> This does not prove infeasibility. The largest listed size is ${largest.size.toFixed(1)} m (reference limit ${largest.maxKm} km); verify antenna sizing and the link budget in Pathloss.</span>`;
         }
     }
 
@@ -919,7 +933,7 @@
         const vendor = link.vendor || 'Huawei';
         const model = overrides.model ?? matchEquipmentName(vendor, [link.srcEquip, link.skEquip]);
         const board = overrides.board ?? matchEquipmentName(vendor, [link.srcBoard, link.sinkBoard]);
-        const hasXpic = [link.srcXPICPolarization, link.skXPICPolarization].some(Boolean);
+        const hasXpic = linkHasXpicConfiguration(link);
         const protection = linkProtection(link);
         const config = hasXpic ? 'XPIC' : (['1+0', '1+1', '2+0', '4+0'].includes(protection) ? protection : '1+0');
         const srcModel = matchEquipmentName(vendor, [link.srcEquip]);
@@ -1005,7 +1019,7 @@
             const dish = sizes.find(s => distance <= s.maxKm);
             antennaText = dish
                 ? `${dish.size.toFixed(1)} m reference (limit ${dish.maxKm} km) — Pathloss to confirm`
-                : 'No reference dish covers this distance — Pathloss/link-budget study required';
+                : 'No listed reference dish covers this distance; this does not prove infeasibility — antenna sizing and Pathloss/link-budget verification required';
         }
 
         const row = (k, v) => `<div class="backhaul-report-row"><span>${backhaulEscape(k)}</span><strong>${v}</strong></div>`;
@@ -1470,7 +1484,7 @@
             const model = matchEquipmentName(link.vendor || 'Huawei', [link.srcEquip, link.skEquip]);
             const odu = link.vendor === 'Huawei' ? ENG.getOdu('Huawei', model) : ENG.getRadio('Nokia', model);
             const reportedConfig = String(link.protection || link.nokiaConfig || '1+0').toUpperCase();
-            const config = [link.srcXPICPolarization, link.skXPICPolarization].some(Boolean) || /XPIC/.test(reportedConfig)
+            const config = linkHasXpicConfiguration(link)
                 ? 'XPIC' : ['1+1', '2+0', '4+0', 'CA'].find(value => reportedConfig.includes(value)) || '1+0';
             const estimate = ENG.estimateCapacity({ csMHz: numericValue(selectedCs), modulation: selectedMod,
                 config, odu, vendor: link.vendor, model });
@@ -2022,7 +2036,7 @@
             $backhaul('backhaulModulation').add(new Option(linkMod, linkMod));
         }
         $backhaul('backhaulModulation').value = linkMod;
-        const hasXpic = [link.srcXPICPolarization, link.skXPICPolarization].some(Boolean);
+        const hasXpic = linkHasXpicConfiguration(link);
         const protection = linkProtection(link);
         $backhaul('backhaulRadioConfig').value = hasXpic ? 'XPIC' : (['1+0', '1+1', '2+0', '4+0'].includes(protection) ? protection : '1+0');
         $backhaul('backhaulIfMode').value = '';
