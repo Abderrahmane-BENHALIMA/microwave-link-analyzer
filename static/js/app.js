@@ -3455,6 +3455,18 @@ document.querySelector('.workspace-tabs').addEventListener('keydown', event => {
     tabs[nextIndex].click();
     tabs[nextIndex].focus();
 });
+const workspaceChrome = document.querySelector('.workspace-chrome');
+let workspaceChromeScrollPending = false;
+const updateWorkspaceChromeSize = () => {
+    workspaceChrome.classList.toggle('is-compact', window.scrollY > 80);
+    workspaceChromeScrollPending = false;
+};
+window.addEventListener('scroll', () => {
+    if (workspaceChromeScrollPending) return;
+    workspaceChromeScrollPending = true;
+    window.requestAnimationFrame(updateWorkspaceChromeSize);
+}, { passive: true });
+updateWorkspaceChromeSize();
 gneUploadBtn.addEventListener('click', () => gneFileInput.click());
 gneFileInput.addEventListener('change', function() {
     uploadGneWorkbook(this.files[0]);
