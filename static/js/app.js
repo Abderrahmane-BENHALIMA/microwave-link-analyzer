@@ -181,9 +181,6 @@ const fileInputNokiaLinkTable = $('fileInputNokiaLinkTable');
 const fileInputNokiaCongestion = $('fileInputNokiaCongestion');
 const fileInputGNE = $('fileInputGNE');
 const uploadSection = $('uploadSection');
-const toggleUploadsBtn = $('toggleUploadsBtn');
-const toggleUploadsLabel = $('toggleUploadsLabel');
-const toggleUploadsIcon = $('toggleUploadsIcon');
 const uploadZoneMLR = $('uploadZoneMLR');
 const uploadZoneCongestion = $('uploadZoneCongestion');
 const uploadZoneNokiaLinkTable = $('uploadZoneNokiaLinkTable');
@@ -279,6 +276,13 @@ const gneExplorer = $('gneExplorer');
 const overviewEmpty = $('overviewEmpty');
 const overviewMetrics = $('overviewMetrics');
 const linksEmpty = $('linksEmpty');
+const overviewReadiness = $('overviewReadiness');
+const readinessSummary = $('readinessSummary');
+const readinessMessage = $('readinessMessage');
+const readinessProgress = $('readinessProgress');
+const readinessLinks = $('readinessLinks');
+const readinessCongestion = $('readinessCongestion');
+const readinessGne = $('readinessGne');
 if (overviewSection && overviewEmpty) overviewSection.append(overviewEmpty);
 if (overviewSection && overviewMetrics) overviewSection.append(overviewMetrics);
 const gneFileInput = $('gneFileInput');
@@ -364,6 +368,7 @@ const STATUS_DOT_STATES = ['is-idle', 'is-loading', 'is-partial', 'is-ready', 'i
 let pendingUploads = 0;
 let statusError = null;
 let statusErrorTimer = null;
+let readinessAutoCollapsed = false;
 
 function getAnalysisState() {
     return {
@@ -371,7 +376,57 @@ function getAnalysisState() {
         huaweiLinks: allData.filter(link => (link.vendor || 'Huawei') !== 'Nokia').length,
         nokiaLinks: allData.filter(link => link.vendor === 'Nokia').length,
         congestion: Object.values(congestionData).filter(Boolean).flatMap(data => data.links || []).length,
+        gnes: gneExplorerState.gnes.length,
     };
+}
+
+function renderOverviewReadiness() {
+    if (!readinessSummary || !readinessMessage || !readinessProgress) return;
+    const state = getAnalysisState();
+    const linksLoaded = state.links > 0;
+    const congestionLoaded = state.congestion > 0;
+    const gneLoaded = state.gnes > 0;
+    const coreSourcesLoaded = Number(linksLoaded) + Number(congestionLoaded);
+    const vendors = [
+        state.huaweiLinks ? 'Huawei' : '',
+        state.nokiaLinks ? 'Nokia' : '',
+    ].filter(Boolean).join(' + ');
+
+    readinessSummary.textContent = `${coreSourcesLoaded} / 2 core sources loaded`;
+    readinessProgress.style.width = `${coreSourcesLoaded * 50}%`;
+    readinessProgress.parentElement.setAttribute('aria-valuenow', String(coreSourcesLoaded));
+
+    readinessLinks.classList.toggle('is-ready', linksLoaded);
+    $('readinessLinksState').textContent = linksLoaded ? 'Loaded' : 'Needed';
+    $('readinessLinksDetail').textContent = linksLoaded
+        ? `${state.links.toLocaleString()} links · ${vendors}`
+        : 'Upload a Huawei MLR or Nokia Link Table';
+
+    readinessCongestion.classList.toggle('is-ready', congestionLoaded);
+    $('readinessCongestionState').textContent = congestionLoaded ? 'Loaded' : 'Recommended';
+    $('readinessCongestionDetail').textContent = congestionLoaded
+        ? `${state.congestion.toLocaleString()} capacity records`
+        : 'Add Huawei or Nokia capacity data';
+
+    readinessGne.classList.toggle('is-ready', gneLoaded);
+    $('readinessGneState').textContent = gneLoaded ? 'Loaded' : 'Optional';
+    $('readinessGneDetail').textContent = gneLoaded
+        ? `${state.gnes.toLocaleString()} in-service GNEs`
+        : 'Enables route exploration';
+
+    readinessMessage.textContent = !linksLoaded
+        ? 'Start with a Huawei MLR CSV or Nokia Link Table. Add a congestion report for capacity analysis; GNE data enables route tracing.'
+        : !congestionLoaded
+            ? `${state.links.toLocaleString()} ${state.links === 1 ? 'link is' : 'links are'} ready. Add a congestion report for capacity analysis; GNE data is optional for route tracing.`
+            : 'Core reports are ready. Open Link inventory to inspect links, or add GNE data to explore routes.';
+
+    if (!linksLoaded || !congestionLoaded) {
+        overviewReadiness.open = true;
+        readinessAutoCollapsed = false;
+    } else if (!readinessAutoCollapsed) {
+        overviewReadiness.open = false;
+        readinessAutoCollapsed = true;
+    }
 }
 
 function describeAnalysisState(state) {
@@ -402,6 +457,7 @@ function renderSystemStatus(state, text, detail) {
 }
 
 function updateSystemStatus() {
+    renderOverviewReadiness();
     if (!systemStatusEl) return;
     if (pendingUploads > 0) {
         renderSystemStatus('loading', 'Loading report…', 'A report is being parsed — the readiness indicator updates automatically.');
@@ -610,7 +666,17 @@ function mergeAndRender() {
         const subLink = vendor === 'Nokia'
             ? normalizeLinkName(link.subLinkName || link.subLinkId || `${link.srcNE || ''}:${link.sinkNE || ''}`)
             : '';
-        return `${vendor}:${linkName}:${subLink}`;
+        const frequencyIdentity = [link.srcFreq, link.skFreq]
+            .map(value => {
+                const frequency = String(value ?? '').trim();
+                if (!frequency || frequency === '—' || frequency === '/') return '';
+                const numericFrequency = Number(frequency);
+                return Number.isFinite(numericFrequency) ? String(numericFrequency) : frequency.toLowerCase();
+            })
+            .filter(Boolean)
+            .join('/')
+            || normalizeLinkName(link.freqKey);
+        return `${vendor}:${linkName}:${subLink}:${frequencyIdentity}`;
     };
     const congMap = {};
     congestionLinks.forEach(c => {
@@ -711,11 +777,6 @@ function renderAll() {
     chartCard.classList.remove('hidden');
     congestionCard.classList.remove('hidden');
     statsRow.classList.remove('hidden');
-    if (toggleUploadsBtn) {
-        toggleUploadsBtn.classList.remove('hidden');
-        if (toggleUploadsLabel) toggleUploadsLabel.textContent = 'Manage reports';
-        if (toggleUploadsIcon) toggleUploadsIcon.style.transform = '';
-    }
 }
 
 function updateWilayaDropdownLabel() {
@@ -3010,6 +3071,7 @@ function uploadGneWorkbook(file, persist = true) {
             status.textContent = `${file.name} · ${gnes.length.toLocaleString()} in-service GNEs`;
             const gneUploadLabel = $('gneUploadLabel');
             if (gneUploadLabel) gneUploadLabel.textContent = `GNE loaded — ${gnes.length.toLocaleString()} GNEs`;
+            updateSystemStatus();
             if (!isRestoringSavedFiles) {
                 populateGneInventoryFilters();
                 refreshGneSiteOptions();
@@ -3024,22 +3086,7 @@ function uploadGneWorkbook(file, persist = true) {
         .finally(() => { if (persist) hideUploadLoading(); });
 }
 
-function fetchGneRoutes(siteCode) {
-    const inventory = getGneLinkInventory();
-    gneExplorerState.siteCode = siteCode;
-    gneExplorerState.links = inventory;
-    $('gneResultsTitle').textContent = `${siteCode} routes`;
-    if (!gneExplorerState.gnes.length) {
-        $('gneRouteSummary').textContent = 'Upload a GNE workbook to search reachable routes';
-        renderGneRoutes();
-        return;
-    }
-    if (!inventory.length) {
-        $('gneRouteSummary').textContent = 'No microwave link inventory is available';
-        renderGneRoutes();
-        return;
-    }
-    $('gneRouteSummary').textContent = 'Finding routes…';
+function getGneRouteSession(inventory = getGneLinkInventory()) {
     if (!gneExplorerState.routeSessionPromise) {
         const links = inventory.map(link => ({
             linkName: link.linkName, srcNE: link.srcNE, sinkNE: link.sinkNE,
@@ -3057,25 +3104,57 @@ function fetchGneRoutes(siteCode) {
         })).catch(error => { gneExplorerState.routeSessionPromise = null; throw error; });
         gneExplorerState.routeSessionPromise = pendingSessionPromise;
     }
-    gneExplorerState.routeSessionPromise.then(routeSession => fetch('/gne_paths', {
+    return gneExplorerState.routeSessionPromise;
+}
+
+async function requestGneRoutes(siteCode, selectedGne = '') {
+    if (!siteCode) throw new Error('Choose a source site');
+    if (!gneExplorerState.gnes.length) throw new Error('Upload a GNE workbook before comparing routes');
+    const inventory = getGneLinkInventory();
+    if (!inventory.length) throw new Error('Load a microwave link inventory before comparing routes');
+    const routeSession = await getGneRouteSession(inventory);
+    const response = await fetch('/gne_paths', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ siteCode, routeSession }),
-    })
-        .then(response => response.json().then(data => {
-            if (!response.ok || data.error) throw new Error(data.error || 'Route search failed');
-            return data;
-        }))
-        .then(routes => {
-            if (gneExplorerState.siteCode !== siteCode) return;
-            gneExplorerState.routes = routes;
-            $('gneSearch').value = '';
-            $('gneSelect').value = '';
-            renderGneRoutes();
-        })
-        .catch(error => {
-            showToast('GNE route error: ' + error.message, 'error');
-        }));
+        body: JSON.stringify({ siteCode, routeSession, selectedGne }),
+    });
+    const routes = await response.json();
+    if (!response.ok || routes.error) throw new Error(routes.error || 'Route search failed');
+    return routes;
+}
+
+window.getBackhaulGneTargets = () => gneExplorerState.gnes.map(gne => ({
+    codeSite: gne.codeSite,
+    siteName: gne.siteName || '',
+    wilaya: gne.wilaya || '',
+}));
+window.traceGneRoutesFromSite = (siteCode, selectedGne = '') => requestGneRoutes(siteCode, selectedGne);
+
+function fetchGneRoutes(siteCode) {
+    const inventory = getGneLinkInventory();
+    gneExplorerState.siteCode = siteCode;
+    gneExplorerState.links = inventory;
+    $('gneResultsTitle').textContent = `${siteCode} routes`;
+    if (!gneExplorerState.gnes.length) {
+        $('gneRouteSummary').textContent = 'Upload a GNE workbook to search reachable routes';
+        renderGneRoutes();
+        return;
+    }
+    if (!inventory.length) {
+        $('gneRouteSummary').textContent = 'No microwave link inventory is available';
+        renderGneRoutes();
+        return;
+    }
+    $('gneRouteSummary').textContent = 'Finding routes…';
+    requestGneRoutes(siteCode).then(routes => {
+        if (gneExplorerState.siteCode !== siteCode) return;
+        gneExplorerState.routes = routes;
+        $('gneSearch').value = '';
+        $('gneSelect').value = '';
+        renderGneRoutes();
+    }).catch(error => {
+        showToast('GNE route error: ' + error.message, 'error');
+    });
 }
 
 function getFilteredGneRoutes() {
@@ -3443,6 +3522,10 @@ analysisTab.addEventListener('click', () => switchAnalyzerView('analysis'));
 gneTab.addEventListener('click', () => switchAnalyzerView('gne'));
 backhaulTab.addEventListener('click', () => switchAnalyzerView('backhaul'));
 uploadsTab.addEventListener('click', () => switchAnalyzerView('uploads'));
+$('readinessManageReports').addEventListener('click', () => switchAnalyzerView('uploads'));
+[readinessLinks, readinessCongestion, readinessGne].forEach(item => {
+    item.addEventListener('click', () => switchAnalyzerView('uploads'));
+});
 document.querySelector('.workspace-tabs').addEventListener('keydown', event => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     const tabs = [...document.querySelectorAll('.workspace-tab')];
@@ -3609,12 +3692,6 @@ uploadZoneGNE.addEventListener('drop', e => {
     if (file && (file.name.endsWith('.xlsx') || file.name.endsWith('.xls'))) uploadGneWorkbook(file);
     else showToast('Please drop a GNE workbook Excel file (.xlsx/.xls)', 'error');
 });
-
-if (toggleUploadsBtn && uploadSection) {
-    toggleUploadsBtn.addEventListener('click', () => {
-        switchAnalyzerView('uploads');
-    });
-}
 
 const clearSavedFilesBtn = $('clearSavedFilesBtn');
 if (clearSavedFilesBtn) {

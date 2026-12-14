@@ -386,21 +386,34 @@ def merge_variant_data(main_record, variants):
     return main_record
 
 def deduplicate_by_link_name(records):
-    """Keep one record per link name and retain duplicate rows as variants."""
+    """Keep one record per link name and frequency, retaining only matching variants."""
     unique_records = []
-    records_by_name = {}
+    records_by_identity = {}
     for record in records:
         link_name = re.sub(r'\s+', '', str(record.get('linkName', '') or '').strip())
         if not link_name:
             continue
         normalized_name = link_name.casefold()
         record['linkName'] = link_name
-        if normalized_name not in records_by_name:
+
+        freq_key = str(record.get('freqKey', '') or '').strip()
+        if freq_key:
+            frequency_identity = get_freq_key(freq_key) or freq_key.casefold()
+        else:
+            src_freq = str(record.get('srcFreq', '') or '').strip()
+            sk_freq = str(record.get('skFreq', '') or '').strip()
+            src_band = get_freq_key(src_freq) if src_freq else None
+            sk_band = get_freq_key(sk_freq) if sk_freq else None
+            bands = sorted(set(band for band in (src_band, sk_band) if band))
+            frequency_identity = '|'.join(bands) if bands else ''
+
+        identity = (normalized_name, frequency_identity)
+        if identity not in records_by_identity:
             record['variants'] = []
-            records_by_name[normalized_name] = record
+            records_by_identity[identity] = record
             unique_records.append(record)
         else:
-            records_by_name[normalized_name]['variants'].append(record)
+            records_by_identity[identity]['variants'].append(record)
 
     for record in unique_records:
         # Merge data from variants before calculating protection
@@ -799,7 +812,8 @@ def find_gne_routes(links, gnes, site_code, selected_gne=''):
                 seen.add(seq)
                 unique_paths.append(path)
         
-        # Limit to top 5 paths per GNE
+        # Only shortest paths are considered. The design planner compares load
+        # among LOS candidates without trading extra hops for lower utilization.
         unique_paths = sorted(unique_paths, key=len)[:5]
         
         for path_nodes in unique_paths:
@@ -842,10 +856,14 @@ def find_gne_routes(links, gnes, site_code, selected_gne=''):
                             utilization.append(value)
                     except (TypeError, ValueError):
                         pass
+            route_nodes = [path[0]['source'], *[edge['target'] for edge in path]]
+            attached_site_total = sum(len({neighbor for neighbor, _ in adjacency.get(node, [])}) for node in route_nodes)
             routes.append({
                 'gne': gne,
                 'hops': len(path),
                 'avgUtilization': sum(utilization) / len(utilization) if utilization else None,
+                'peakUtilization': max(utilization) if utilization else None,
+                'pathNeighborTotal': attached_site_total,
                 'links': path,
             })
 
@@ -855,7 +873,8 @@ def find_gne_routes(links, gnes, site_code, selected_gne=''):
         route['gne'].get('codeSite', ''),
     ))
     if routes:
-        routes[0]['isShortest'] = True
+        shortest = min(routes, key=lambda route: (route['hops'], route['avgUtilization'] if route['avgUtilization'] is not None else 101))
+        shortest['isShortest'] = True
         measured_routes = [route for route in routes if route['avgUtilization'] is not None]
         if measured_routes:
             least_used = min(measured_routes, key=lambda route: (route['avgUtilization'], route['hops']))

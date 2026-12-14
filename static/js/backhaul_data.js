@@ -16,8 +16,9 @@
  *   REQUIRES_VERIFICATION     - identifier known, capabilities not established
  *   NOT_SUPPORTED             - combination known to be unsupported
  *
- * IMPORTANT: nothing in this file performs link-budget, propagation, rain-fade,
- * RSL, fade-margin or availability calculations. Those belong to Pathloss.
+ * IMPORTANT: this file does not calculate propagation, rain-fade, RSL,
+ * fade-margin or availability. The TX-line-loss helper is limited to the
+ * supplied per-path allowance table; end-to-end budgets belong to Pathloss.
  */
 window.BackhaulEng = (() => {
 
@@ -54,6 +55,72 @@ window.BackhaulEng = (() => {
     // Planning headroom applied to the theoretical value for the
     // "planning capacity" figure. ASSUMPTION.
     const PLANNING_HEADROOM = 0.75;
+
+    const TX_LINE_ATTENUATION_DB = {
+        6: { 0.9: 0.2, 1.2: 0.3, 1.8: 0.4 },
+        7: { 0.9: 0.3, 1.2: 0.4, 1.8: 0.6 },
+        8: { 0.9: 0.3, 1.2: 0.4, 1.8: 0.6 },
+        10: { 0.6: 0.24, 0.9: 0.4, 1.2: 0.5, 1.8: 0.8 },
+        11: { 0.6: 0.24, 0.9: 0.4, 1.2: 0.5, 1.8: 0.8 },
+        15: { 0.6: 0.4, 0.9: 0.8 },
+        18: { 0.6: 0.75, 0.9: 1.2 },
+        23: { 0.6: 0.75, 0.9: 1.2 },
+        26: { 0.6: 0.75, 0.9: 1.2 },
+        28: { 0.6: 1.2, 0.9: 1.8 },
+        32: { 0.6: 1.2, 0.9: 1.8 },
+        38: { 0.6: 1.2, 0.9: 1.8 },
+        42: { 0.6: 2.1, 0.9: 2.4 },
+    };
+
+    function estimateTxLineLoss({ frequencyGHz, antennaDiameterM, model } = {}) {
+        const frequency = Number(frequencyGHz);
+        const diameter = Number(antennaDiameterM);
+        const connectorLossDb = 0.5;
+        const modelKey = String(model || '').replace(/\s+/g, '').toUpperCase();
+        const isXmc5d = modelKey === 'XMC-5D' || modelKey === 'XMC-5DPRO';
+
+        if (!Number.isFinite(frequency) || frequency <= 0) {
+            return { status: 'unknown', connectorLossDb, antennaAttenuationDb: null, totalLossDb: null };
+        }
+        if (frequency >= 70) {
+            return {
+                status: 'connector-only',
+                connectorLossDb,
+                antennaAttenuationDb: 0,
+                totalLossDb: connectorLossDb,
+                note: 'E-band is excluded from the supplied antenna attenuation table.',
+            };
+        }
+        if (isXmc5d) {
+            return {
+                status: 'connector-only',
+                connectorLossDb,
+                antennaAttenuationDb: 0,
+                totalLossDb: connectorLossDb,
+                note: 'XMC-5D / XMC-5D Pro exception: connector allowance only.',
+            };
+        }
+
+        const frequencyTable = TX_LINE_ATTENUATION_DB[frequency];
+        const antennaAttenuationDb = frequencyTable && Number.isFinite(diameter)
+            ? frequencyTable[diameter]
+            : undefined;
+        if (antennaAttenuationDb === undefined) {
+            return {
+                status: 'incomplete',
+                connectorLossDb,
+                antennaAttenuationDb: null,
+                totalLossDb: null,
+                note: 'No exact frequency/antenna-size entry is available; no interpolation is applied.',
+            };
+        }
+        return {
+            status: 'complete',
+            connectorLossDb,
+            antennaAttenuationDb,
+            totalLossDb: connectorLossDb + antennaAttenuationDb,
+        };
+    }
 
     /* ------------------------------------------------------------------ *
      *  Equipment database                                                 *
@@ -926,6 +993,7 @@ window.BackhaulEng = (() => {
         equipmentNames, boardNames, ebandNames,
         parseModulation, modulationOrder,
         estimateCapacity, carrierCountForConfig, hasXpicConfiguration, meetsPlanningCapacity,
+        estimateTxLineLoss,
         checkConfiguration,
         evaluateSdb,
         checkNokiaFrequency, checkNokiaChannelSpacing, checkNokiaModulation, checkNokiaEndpoints,

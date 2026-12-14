@@ -170,6 +170,22 @@ def test_parse_csv_to_links_infers_missing_ne_frequency_from_ota_cs():
     assert links[0]['skFreqPredicted'] is True
 
 
+def test_parse_csv_to_links_separates_same_name_by_frequency():
+    csv_text = (
+        'Link Name,Source NE Name,Sink NE Name,Source Frequency(GHz),'
+        'Sink Frequency(GHz),Source NE Frequency (MHz),Sink NE Frequency (MHz),'
+        'Source NE Radio Work Mode,Sink NE Radio Work Mode\n'
+        'A,SourceA,SinkA,15,15,14812.5,15232.5,,\n'
+        'A,SourceA,SinkA,15,15,14812.5,15232.5,,\n'
+        'A,SourceA,SinkA,18,18,18500,18000,,'
+    )
+
+    links = parse_csv_to_links(csv_text)
+
+    assert len(links) == 2
+    assert [link['freqKey'] for link in links] == ['15', '18']
+
+
 
 def test_parse_csv_to_links_handles_short_link_name_and_frequency_inference():
     lines = [

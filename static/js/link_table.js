@@ -145,6 +145,7 @@
                         <col class="col-expand">
                         <col class="col-link">
                         <col class="col-band">
+                        <col class="col-frequency">
                         <col class="col-protection">
                         <col class="col-capacity">
                         <col class="col-radio">
@@ -158,6 +159,7 @@
                             <th class="th-expand"><span class="visually-hidden">Details</span></th>
                             <th>Link</th>
                             <th>Band</th>
+                            <th>Frequencies (MHz)</th>
                             <th>Protection</th>
                             <th>Capacity</th>
                             <th>Type / Radio mode</th>
@@ -185,14 +187,17 @@
                                                 :title="frequencyNotes(row)" aria-label="Frequency mismatch">⚠</span>
                                         </strong>
                                         <small class="link-endpoints">[[ row.srcNE || '—' ]] <i class="fas fa-arrow-right" aria-hidden="true"></i> [[ row.sinkNE || '—' ]]</small>
-                                        <small class="table-frequency-pair" :title="frequencyNotes(row)">
-                                            <span>Src <span v-html="frequencyValue(row, 'source')"></span></span>
-                                            <span>Sink <span v-html="frequencyValue(row, 'sink')"></span></span>
-                                        </small>
                                         <small class="link-meta"><span class="vendor-badge" :class="vendorClass(row)">[[ row.vendor || 'Huawei' ]]</span> · [[ row.wilaya || 'Wilaya unknown' ]]<span v-if="row.subLinkName"> · Sub-link [[ row.subLinkName ]]</span></small>
                                     </div>
                                 </td>
                                 <td><span class="freq-badge" :class="frequencyInfo(row).cls">[[ frequencyInfo(row).label ]]</span></td>
+                                <td class="td-frequency"
+                                    :class="{ 'frequency-mismatch': row.freqMismatch || row.otaMismatch }"
+                                    :title="frequencyNotes(row)">
+                                    <span v-html="frequencyValue(row, 'source')"></span>
+                                    <span class="frequency-separator"> / </span>
+                                    <span v-html="frequencyValue(row, 'sink')"></span>
+                                </td>
                                 <td><span class="prot-badge">[[ row.protection || '1+0' ]]</span></td>
                                 <td>[[ capacity(row) ]]</td>
                                 <td class="td-type-radio">
@@ -237,7 +242,7 @@
                                 </td>
                             </tr>
                             <tr v-if="expandedRow === row" class="table-details-row">
-                                <td colspan="10">
+                                <td colspan="11">
                                     <div class="table-details-inner">
                                         <div class="table-details-endpoints">
                                             <section class="table-endpoint">

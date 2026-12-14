@@ -22,6 +22,7 @@ The frontend is delivered directly to the browser from pinned CDNs. It does not 
 
 - Search links by name, site code, or network-element name.
 - Filter by vendor, frequency band, link type, region, multiple Wilayas, and congestion range.
+- Keep the search field prominent; less-used filters are grouped under **More filters**, while active filter pills remain visible.
 - Sort by utilization, drop, link name, or congestion range.
 - Switch between detailed **Cards** and compact **Table** views.
 - The table keeps each link on one row without horizontal scrolling at supported responsive widths. It includes radio mode and Tx/Rx power; endpoints are shown in the Link cell. Expand a row for detailed source/sink RF data and OTA frequency layers.
@@ -35,6 +36,7 @@ The frontend is delivered directly to the browser from pinned CDNs. It does not 
 - **Wilaya congestion distribution** compares congestion ranges by Wilaya. It can be sorted by link count, congestion, or name, and filtered by region/Wilaya.
 - The Wilaya distribution's region, vendor, and Wilaya filters share the dashboard's active dataset, updating the overview KPIs, frequency distribution, congestion summary, and link results together.
 - Overview KPIs summarize total links, frequency bands, PLA/Port types, and links at or above the congestion threshold.
+- A live, collapsible **Data readiness** panel tracks link inventory and capacity reports, marks GNE inventory as optional for route exploration, and collapses after both core sources are loaded.
 
 ### 4. Trace routes to GNEs
 
@@ -58,7 +60,10 @@ Frequency values may be resolved from NE-reported MHz values or ODU frequency ra
 The **Backhaul Design Studio** is a planning workspace for new microwave links, hardware swaps, and software-only upgrades. Its **Alpha** label indicates that this feature is still under testing.
 
 - Clickable, color-coded workflow steps guide new-link and hardware-upgrade planning and jump directly to the relevant controls; completion states update as required inputs are selected.
-- New-link distance recommendations remain expandable and can prefill a candidate band, channel spacing, duplex channel, and equipment for review.
+- Radio configuration and specialist upgrade settings stay collapsed until requested; workflow steps open the relevant settings when selected.
+- New-link planning starts with site code, hop distance, traffic/capacity, optional opposite site, and vendor. Recommendations prefill supported band, channel spacing, channel (when inventory allows), and mapped Huawei radio; manual radio changes are preserved until the user restores the automatic profile.
+- The new-link ranking uses the opposite site's most-used band as a preference and favors higher practical common bands on shorter hops. Antenna guidance chooses the smallest listed reference size that covers the entered distance. These are company planning heuristics, not RF feasibility checks; Huawei 42 GHz is offered for manual review only.
+- The supplied antenna attenuation values and fixed 0.5 dB connector allowance are shown as a single TX-path allowance where an exact frequency/antenna combination exists. XMC-5D/Pro and E-band use connector-only allowance; missing table combinations are not interpolated.
 - Hardware upgrade links can be searched by link name, site, vendor, or band. The proposal shows a live compatibility status and can be reset to the link's reported settings as a starting point.
 - Candidate bands and duplex channels from the OTA plan, endpoint frequency coordination, and capacity-fit guidance.
 - A local equipment/rules database for selected Huawei and Nokia radios, ODUs, IF boards, modulation modes, and channel-spacing compatibility.
@@ -69,7 +74,7 @@ The **Backhaul Design Studio** is a planning workspace for new microwave links, 
 - Conditional E-band / SDB planning with common-band fallback comparisons and explicit verification requirements.
 - Traffic reference tiers and reminders for checking busy-hour demand and the entire transport path.
 
-**Engineering limitation:** While the Backhaul Design Studio is in Alpha testing, its recommendations are decision-support only. They are not a link budget or vendor compatibility approval. Confirm equipment capabilities with current vendor documentation and validate path loss, antenna alignment, rain fade, RSL, fade margin, availability, channel coordination, and site feasibility using the appropriate engineering tools (including Pathloss). Unknown or conditional rules are flagged for verification. See [Backhaul engineering notes](BACKHAUL_ENGINEERING_NOTES.md).
+**Engineering limitation:** While the Backhaul Design Studio is in Alpha testing, its recommendations are decision-support only. They are not a link budget or vendor compatibility approval. The TX-path allowance is not a received signal level or total link loss, and its per-end versus link-total scope must be confirmed. Validate path loss, antenna alignment, rain fade, RSL, fade margin, availability, channel coordination, and site feasibility using the appropriate engineering tools (including Pathloss). Unknown or conditional rules are flagged for verification. See [Backhaul engineering notes](BACKHAUL_ENGINEERING_NOTES.md).
 
 **Vendor reference checks:** Huawei's public XMC-5D Pro example describes a specific 23 GHz, 4+0, four-channel 112 MHz deployment; it must not be generalized to other bands or equipment. Nokia's Wavence documentation provides a product-family/release-specific software upgrade workflow. Use current product and release documentation for the exact installed hardware and software.
 

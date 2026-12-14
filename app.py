@@ -240,6 +240,8 @@ def create_app() -> Flask:
                     'gne': route['gne'],
                     'hops': route['hops'],
                     'avgUtilization': route['avgUtilization'],
+                    'peakUtilization': route.get('peakUtilization'),
+                    'pathNeighborTotal': route.get('pathNeighborTotal'),
                     'isShortest': route.get('isShortest', False),
                     'isLeastUtilized': route.get('isLeastUtilized', False),
                     'links': [{

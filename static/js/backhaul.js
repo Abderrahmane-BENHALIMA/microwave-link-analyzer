@@ -51,6 +51,8 @@
     const frequencyPlan = [];
     let softwareCandidates = [];
     let softwareRecommendations = [];
+    let designSelectionTouched = false;
+    let autoApplyingDesign = false;
 
     function backhaulEscape(value) {
         return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -334,6 +336,7 @@
 
         const requiredCapacity = Number($backhaul('backhaulCapacity').value);
         const ctx = designCapacityContext();
+        const vendor = $backhaul('backhaulVendor').value;
         const rows = frequencyPlan.flatMap(band => {
             const frequency = bandFrequency(band);
             // E-band is an SDB member, never a standalone distance recommendation.
@@ -341,19 +344,24 @@
             const antennaSizes = antennaReference[frequency] || [];
             const dish = antennaSizes.find(size => distance <= size.maxKm) || null;
 
-            const pick = pickChannelSpacing(band, ctx, requiredCapacity, traffic);
+            const equipmentModel = vendor === 'Huawei' && equipment.Huawei.radios.includes(mwEquipmentByBand[frequency])
+                ? mwEquipmentByBand[frequency]
+                : null;
+            const capacityContext = vendor === 'Huawei'
+                ? { ...ctx, model: equipmentModel, board: null, odu: equipmentModel && ENG ? ENG.getOdu(vendor, equipmentModel) : null }
+                : ctx;
+            const pick = pickChannelSpacing(band, capacityContext, requiredCapacity, traffic);
             if (pick.cs == null) return [];
             const channels = band.rows[pick.cs.toFixed(1)] || [];
             const coordinationKnown = Boolean($backhaul('backhaulSiteA').value.trim() && $backhaul('backhaulSiteB').value.trim());
             const clearChannels = coordinationKnown ? channels.filter(channel => !recommendationChannelConflict(channel)) : [];
             const preferredChannel = clearChannels[0] || null;
             let status = null;
-            if (ENG && ctx.model) {
+            if (ENG && equipmentModel) {
                 status = ENG.checkConfiguration({
-                    vendor: ctx.vendor, model: ctx.model, board: ctx.board, ifMode: ctx.ifMode,
-                    bandName: band.name, cs: pick.cs, modulation: ctx.modulation, config: ctx.config,
-                    bandCs: band.cs, mode: ctx.mode,
-                    peerModel: ctx.vendor === 'Nokia' ? ctx.model : null, peerMode: ctx.mode,
+                    vendor, model: equipmentModel, board: null, ifMode: '',
+                    bandName: band.name, cs: pick.cs, modulation: null, config: '1+0',
+                    bandCs: band.cs, mode: '',
                 }).status;
             }
             return [{
@@ -371,13 +379,14 @@
                 coordinationKnown,
                 preferredChannel,
                 equipment: mwEquipmentByBand[frequency],
+                equipmentModel,
                 est: pick.est,
                 meets: pick.meets,
                 capacityDriven: pick.capacityDriven,
                 status,
+                manualOnly: vendor === 'Huawei' && frequency === 42,
             }];
         });
-        // Distance is a reach check only; it does not inherently favor higher bands.
         rows.sort((a, b) => {
             const ac = a.clearChannels.length ? 0 : 1;
             const bc = b.clearChannels.length ? 0 : 1;
@@ -385,9 +394,61 @@
             const br = b.status === 'RED' ? 2 : b.status === 'GREEN' ? 0 : 1;
             const am = a.meets === false ? 1 : 0;
             const bm = b.meets === false ? 1 : 0;
-            return ac - bc || ar - br || am - bm || (a.dish?.size ?? Infinity) - (b.dish?.size ?? Infinity) || a.frequency - b.frequency;
+            const ad = a.dish ? 0 : 1;
+            const bd = b.dish ? 0 : 1;
+            const al = a.frequency === 42 ? 1 : 0;
+            const bl = b.frequency === 42 ? 1 : 0;
+            return al - bl || ac - bc || ar - br || am - bm || ad - bd
+                || (a.dish?.size ?? Infinity) - (b.dish?.size ?? Infinity) || b.frequency - a.frequency;
         });
         return { distance, traffic, rows, requiredCapacity, ctx };
+    }
+
+    function applyRecommendedProfile(row, manual) {
+        if (!row) return;
+        if (manual) designSelectionTouched = true;
+        const wasApplying = autoApplyingDesign;
+        autoApplyingDesign = true;
+        try {
+            $backhaul('backhaulBand').value = row.band.name;
+            renderDesignChannels();
+            $backhaul('backhaulCs').value = String(row.cs);
+            renderDesignChannels();
+
+            const channels = JSON.parse($backhaul('backhaulChannel').dataset.channels || '[]');
+            const channelIndex = row.preferredChannel
+                ? channels.findIndex(channel => Number(channel.low) === Number(row.preferredChannel.low)
+                    && Number(channel.high) === Number(row.preferredChannel.high))
+                : -1;
+            $backhaul('backhaulChannel').value = channelIndex >= 0 ? String(channelIndex) : '';
+
+            if ($backhaul('backhaulVendor').value === 'Huawei') {
+                $backhaul('backhaulEquipment').value = row.equipmentModel || '';
+            }
+        } finally {
+            autoApplyingDesign = wasApplying;
+        }
+        renderAntennaRecommendation();
+    }
+
+    function synchronizeAutomaticRecommendation() {
+        if (designSelectionTouched || autoApplyingDesign || $backhaul('backhaulScenario').value !== 'new') return false;
+        const { rows } = distanceDesignRows();
+        const row = rows.find(candidate => !candidate.manualOnly && candidate.status !== 'RED');
+        if (!row) return false;
+
+        const selectedChannel = getSelectedChannel();
+        const sameChannel = !row.preferredChannel || (selectedChannel
+            && Number(selectedChannel.low) === Number(row.preferredChannel.low)
+            && Number(selectedChannel.high) === Number(row.preferredChannel.high));
+        const sameEquipment = $backhaul('backhaulVendor').value !== 'Huawei'
+            || $backhaul('backhaulEquipment').value === (row.equipmentModel || '');
+        if ($backhaul('backhaulBand').value === row.band.name
+            && Number($backhaul('backhaulCs').value) === row.cs
+            && sameChannel && sameEquipment) return false;
+
+        applyRecommendedProfile(row, false);
+        return true;
     }
 
     function renderDistanceRecommendations() {
@@ -436,22 +497,22 @@
                 `${channel.low} / ${channel.high} MHz${recommendationChannelConflict(channel) ? ' (reuse warning)' : ''}`
             ).join(' · ');
             const equipmentText = vendor === 'Huawei'
-                ? (row.equipment === 'AXH 380'
-                    ? 'MW reference: AXH 380; validate against the listed Huawei E-band ODUs and radio.'
-                    : `MW reference equipment: ${row.equipment}. Compatibility with the selected ODU/IF-board/mode requires verification.`)
+                ? row.equipmentModel
+                    ? `${row.equipmentModel} is the MW reference suggestion for ${row.frequency} GHz. Exact ODU, IF-board, mode and software compatibility still require verification.`
+                    : `No approved Huawei model mapping is available for ${row.frequency} GHz in the project data; select equipment from an approved company design.`
                 : 'Nokia families are not mapped by the MW reference; verify the exact radio/ODU against approved Nokia design data.';
-            const radioValue = vendor === 'Huawei' && equipment.Huawei.radios.includes(row.equipment)
-                ? row.equipment
-                : '';
             const estValue = row.est?.aggregateTheoretical ?? row.est?.perCarrierTheoretical;
             const meetsText = row.meets === true ? ' <span class="backhaul-fit backhaul-fit-ok">✓ meets</span>' : row.meets === false ? ' <span class="backhaul-fit backhaul-fit-bad">✗ below</span>' : '';
             const hardIncompatible = row.status === 'RED';
+            const autoFilled = !designSelectionTouched && $backhaul('backhaulBand').value === row.band.name
+                && Number($backhaul('backhaulCs').value) === row.cs;
             return `<details class="backhaul-rec${index === 0 ? ' recommended' : ''}"${index === 0 ? ' open' : ''}>
                 <summary>
                     <span class="backhaul-rec-rank">${index === 0 ? 'Top preliminary candidate' : `Candidate ${index + 1}`}</span>
                     <strong>${backhaulFreqChip(row.band.name)}</strong>
-                        <span class="backhaul-rec-meta">${row.dish ? `${row.dish.size.toFixed(1)} m reference` : 'Antenna sizing required'} · CS ${row.cs} MHz${estValue != null ? ` · ~${estValue} Mbit/s${meetsText}` : ''}</span>
+                    <span class="backhaul-rec-meta">${row.dish ? `${row.dish.size.toFixed(1)} m smallest listed reference` : 'Antenna sizing required'} · CS ${row.cs} MHz${estValue != null ? ` · ~${estValue} Mbit/s${meetsText}` : ''}</span>
                     ${statusBadge(row.status)}
+                    ${row.manualOnly ? '<span class="backhaul-fit backhaul-fit-caution">Manual review · limited Huawei use</span>' : ''}
                     <i class="fas fa-chevron-down backhaul-rec-chevron" aria-hidden="true"></i>
                 </summary>
                 <div class="backhaul-rec-body">
@@ -460,14 +521,18 @@
                     <div><b>Antenna / reach:</b> ${backhaulEscape(row.antennaGuidance)}</div>
                     <div><b>OTA frequency candidates:</b> ${backhaulEscape(channelText || 'No channel listed')}${!row.coordinationKnown ? ' · enter both endpoints before a channel can be recommended' : row.clearChannels.length === 0 ? ' · no conflict-free pair found in loaded inventory' : ''}</div>
                     <div><b>Equipment to verify:</b> ${backhaulEscape(equipmentText)}</div>
-                    ${row.preferredChannel && !hardIncompatible ? `<button type="button" class="btn btn-outline backhaul-recommendation-apply" data-backhaul-apply
+                    ${row.manualOnly ? '<div class="backhaul-alert">42 GHz is deliberately excluded from automatic Huawei selection because it is uncommon in your company. Keep it as a manual option only after local compatibility and deployment checks.</div>' : ''}
+                    ${!hardIncompatible ? `<button type="button" class="btn btn-outline backhaul-recommendation-apply" data-backhaul-apply
                         data-band="${backhaulEscape(row.band.name)}" data-cs="${row.cs}"
-                        data-low="${row.preferredChannel.low}" data-high="${row.preferredChannel.high}"
-                        data-equipment="${backhaulEscape(radioValue)}">Set candidate for review</button>` : `<span class="backhaul-alert">${hardIncompatible ? 'Equipment rules reject this band/configuration; it cannot be applied.' : 'No channel selected: enter both endpoints and resolve frequency conflicts.'}</span>`}
+                        data-low="${row.preferredChannel?.low ?? ''}" data-high="${row.preferredChannel?.high ?? ''}"
+                        data-equipment="${backhaulEscape(row.equipmentModel || '')}">${row.manualOnly ? 'Set manual-only candidate' : autoFilled ? 'Recommended band & CS already filled' : row.preferredChannel ? 'Use this candidate' : 'Set band & CS for review'}</button>` : '<span class="backhaul-alert">Equipment rules reject this band/configuration; it cannot be applied.</span>'}
                 </div>
             </details>`;
         }).join('');
         const oppositeSite = $backhaul('backhaulSiteB').value.trim();
+        const automaticCandidate = rows.find(candidate => !candidate.manualOnly && candidate.status !== 'RED');
+        const automaticProfileActive = !designSelectionTouched && $backhaul('backhaulScenario').value === 'new'
+            && Boolean(automaticCandidate);
         const endpointNote = oppositeSite
             ? `Exact-frequency reuse was checked against loaded links at opposite site ${oppositeSite}${$backhaul('backhaulSiteA').value.trim() ? ` and Site A ${$backhaul('backhaulSiteA').value.trim()}` : ''}; this does not replace coordination or adjacent-channel review.`
             : $backhaul('backhaulSiteA').value.trim()
@@ -475,27 +540,44 @@
                 : 'Enter the opposite site to check its loaded frequencies and CS against the OTA candidates.';
         output.className = 'backhaul-distance-recommendations';
         output.innerHTML = `<strong><i class="fas fa-wand-magic-sparkles"></i> Preliminary recommendation for ${backhaulEscape(distance)} km</strong>
-            <span>Common-band candidates only, ordered by coordination, known equipment rules, estimated capacity fit and reference antenna size. Distance is a reach check, not a rule that prefers higher frequencies. E-band is not proposed as a standalone link; assess it as the second member of SDB with a common-band fallback when additional capacity is needed.${backhaulEscape(capacityNote)} Expand a candidate for details.</span>
+            <span>${designSelectionTouched ? 'Manual radio choices are preserved. ' : automaticProfileActive ? 'The recommended band and channel spacing are filled automatically; a duplex channel is filled only when endpoints and the loaded inventory allow it. ' : 'No automatic profile can be applied yet; review candidates and verify the site-specific details. '}Enter the opposite site to check reported frequencies and channel spacing. ${backhaulEscape(capacityNote)} Short hops prefer higher practical common bands; each band uses its smallest listed antenna that covers the entered distance. 42 GHz is manual-only in Huawei recommendations. E-band is reserved for an SDB member, not a standalone recommendation. Expand a candidate for details.</span>
+            ${designSelectionTouched ? '<button type="button" class="btn btn-outline backhaul-auto-recommendation" data-backhaul-auto>Restore automatic recommendation</button>' : automaticProfileActive ? '<span class="backhaul-auto-state"><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i> Automatic profile active · manual radio changes will be preserved</span>' : ''}
             <div class="backhaul-recommendation-list">${recommendationRows}</div>
-            <small class="backhaul-recommendation-caveat">${backhaulEscape(endpointNote)} Dish limits and traffic tiers are preliminary MW references; CS does not certify throughput. Confirm link budget, rain fade, availability, radio/board/ODU compatibility, licenses, and channel coordination in Pathloss.</small>`;
+            <small class="backhaul-recommendation-caveat">${backhaulEscape(endpointNote)} Frequency recommendations are planning guidance, not RF feasibility checks. Dish limits and traffic tiers are preliminary MW references; CS does not certify throughput. Confirm link budget, rain fade, availability, radio/board/ODU compatibility, licenses, and channel coordination in Pathloss.</small>`;
     }
 
     function applyDistanceRecommendation(button) {
         const band = frequencyPlan.find(item => item.name === button.dataset.band);
         if (!band) return;
-        $backhaul('backhaulBand').value = band.name;
-        $backhaul('backhaulChannel').value = '';
-        renderDesignChannels();
-        $backhaul('backhaulCs').value = button.dataset.cs;
-        renderDesignChannels();
-        const channels = JSON.parse($backhaul('backhaulChannel').dataset.channels || '[]');
-        const channelIndex = channels.findIndex(channel =>
-            Number(channel.low) === Number(button.dataset.low) && Number(channel.high) === Number(button.dataset.high));
-        if (channelIndex >= 0) $backhaul('backhaulChannel').value = String(channelIndex);
-        currentEquipment();
-        if (button.dataset.equipment) $backhaul('backhaulEquipment').value = button.dataset.equipment;
-        renderAntennaRecommendation();
+        const low = button.dataset.low === '' ? null : Number(button.dataset.low);
+        const high = button.dataset.high === '' ? null : Number(button.dataset.high);
+        applyRecommendedProfile({
+            band,
+            cs: Number(button.dataset.cs),
+            preferredChannel: low !== null && high !== null ? { low, high } : null,
+            equipmentModel: button.dataset.equipment || null,
+        }, true);
         renderDesignGuidance();
+    }
+
+    function txLineLossSummary(frequency, diameter) {
+        if (!ENG?.estimateTxLineLoss || !Number.isFinite(frequency)) return '';
+        const model = $backhaul('backhaulEquipment').value;
+        const estimate = ENG.estimateTxLineLoss({
+            frequencyGHz: frequency,
+            antennaDiameterM: diameter,
+            model,
+        });
+        const total = estimate.totalLossDb == null ? null : `${estimate.totalLossDb.toFixed(2)} dB`;
+        const detail = estimate.status === 'complete'
+            ? `Maximum ${total} allowance for one TX path (${estimate.connectorLossDb.toFixed(2)} dB connector + ${estimate.antennaAttenuationDb.toFixed(2)} dB company-table maximum attenuation).`
+            : estimate.status === 'connector-only'
+                ? `Maximum ${total} connector-only allowance. ${estimate.note || ''}`
+                : `${estimate.connectorLossDb.toFixed(2)} dB connector allowance is known; no exact attenuation row is available for this frequency/antenna combination, so the path total is incomplete.`;
+        const modelNote = model
+            ? `Selected radio: ${backhaulEscape(model)}.`
+            : 'No radio model is selected; the non-XMC company-table assumption is shown where an exact row exists.';
+        return `<small class="backhaul-loss-summary ${estimate.status === 'incomplete' ? 'is-unknown' : ''}"><strong>TX-line loss:</strong> ${detail} ${modelNote} Single-path allowance only; the table scope (per-end versus link-total) must be confirmed. This is not a full RSL calculation; validate the complete link budget in Pathloss.</small>`;
     }
 
     function renderAntennaRecommendation() {
@@ -516,13 +598,13 @@
             output.className = 'backhaul-antenna-recommendation pending';
             output.innerHTML = `<i class="fas fa-satellite-dish"></i><span>${band
                 ? 'No antenna-size table is provided for this band in the MW reference. Use the approved antenna/link-budget design.'
-                : 'Enter hop distance and apply an MW-style recommendation, or select a band to check its reference antenna size.'}</span>`;
+                : 'Enter hop distance and apply an MW-style recommendation, or select a band to check its reference antenna size.'}</span>${txLineLossSummary(Number(frequency?.[0]), null)}`;
             return;
         }
         const distance = Number($backhaul('backhaulDistance').value);
         if (!Number.isFinite(distance) || distance <= 0) {
             output.className = 'backhaul-antenna-recommendation pending';
-            output.innerHTML = `<i class="fas fa-ruler-horizontal"></i><span><strong>${backhaulFreqChip(band.name)} reference antenna sizes:</strong> ${sizes.map(item => `${item.size.toFixed(1)} m (up to ${item.maxKm} km)`).join(' · ')}. Enter hop distance for a preliminary dish recommendation.</span>`;
+            output.innerHTML = `<i class="fas fa-ruler-horizontal"></i><span><strong>${backhaulFreqChip(band.name)} reference antenna sizes:</strong> ${sizes.map(item => `${item.size.toFixed(1)} m (up to ${item.maxKm} km)`).join(' · ')}. Enter hop distance for a preliminary dish recommendation.</span>${txLineLossSummary(Number(frequency[0]), null)}`;
             return;
         }
 
@@ -532,17 +614,17 @@
             if (existing) {
                 const withinReference = distance <= existing.maxKm;
                 output.className = `backhaul-antenna-recommendation ${withinReference ? 'available' : 'warning'}`;
-                output.innerHTML = `<i class="fas ${withinReference ? 'fa-check' : 'fa-triangle-exclamation'}"></i><span><strong>Existing ${existing.size.toFixed(1)} m dish:</strong> ${distance} km is ${withinReference ? `within its ${existing.maxKm} km MW reference limit` : `beyond its ${existing.maxKm} km MW reference limit`}. Same-antenna replacement still requires an end-to-end link-budget and physical antenna check.</span>`;
+                output.innerHTML = `<i class="fas ${withinReference ? 'fa-check' : 'fa-triangle-exclamation'}"></i><span><strong>Existing ${existing.size.toFixed(1)} m dish:</strong> ${distance} km is ${withinReference ? `within its ${existing.maxKm} km MW reference limit` : `beyond its ${existing.maxKm} km MW reference limit`}. Same-antenna replacement still requires an end-to-end link-budget and physical antenna check.</span>${txLineLossSummary(Number(frequency[0]), existing.size)}`;
                 return;
             }
         }
         if (recommended) {
             output.className = `backhaul-antenna-recommendation ${isHotSwap ? 'warning' : 'available'}`;
-            output.innerHTML = `<i class="fas ${isHotSwap ? 'fa-triangle-exclamation' : 'fa-satellite-dish'}"></i><span><strong>Preliminary reference recommendation: ${recommended.size.toFixed(1)} m at each end</strong> for ${distance} km on ${backhaulFreqChip(band.name)} (reference limit ${recommended.maxKm} km). ${isHotSwap ? 'Select the installed diameter above to check its reference limit.' : 'Confirm antenna gain, availability, terrain and link budget before final design.'}</span>`;
+            output.innerHTML = `<i class="fas ${isHotSwap ? 'fa-triangle-exclamation' : 'fa-satellite-dish'}"></i><span><strong>Preliminary reference recommendation: ${recommended.size.toFixed(1)} m at each end</strong> for ${distance} km on ${backhaulFreqChip(band.name)} (smallest listed size covering the entered distance; reference limit ${recommended.maxKm} km). ${isHotSwap ? 'Select the installed diameter above to check its reference limit.' : 'Confirm antenna gain, availability, terrain and link budget before final design.'}</span>${txLineLossSummary(Number(frequency[0]), recommended.size)}`;
         } else {
             const largest = sizes[sizes.length - 1];
             output.className = 'backhaul-antenna-recommendation blocked';
-            output.innerHTML = `<i class="fas fa-triangle-exclamation"></i><span><strong>No listed reference dish covers ${distance} km at ${backhaulFreqChip(band.name)}.</strong> This does not prove infeasibility. The largest listed size is ${largest.size.toFixed(1)} m (reference limit ${largest.maxKm} km); verify antenna sizing and the link budget in Pathloss.</span>`;
+            output.innerHTML = `<i class="fas fa-triangle-exclamation"></i><span><strong>No listed reference dish covers ${distance} km at ${backhaulFreqChip(band.name)}.</strong> This does not prove infeasibility. The largest listed size is ${largest.size.toFixed(1)} m (reference limit ${largest.maxKm} km); verify antenna sizing and the link budget in Pathloss.</span>${txLineLossSummary(Number(frequency[0]), null)}`;
         }
     }
 
@@ -725,6 +807,7 @@
 
     function renderDesignGuidance() {
         renderDistanceRecommendations();
+        if (synchronizeAutomaticRecommendation()) renderDistanceRecommendations();
         const alerts = [];
         const siteRole = $backhaul('backhaulSiteRole').value;
         const capacity = Number($backhaul('backhaulCapacity').value);
@@ -2168,6 +2251,8 @@
         document.querySelectorAll('[data-backhaul-flow-step]').forEach(step => step.addEventListener('click', () => {
             const target = document.getElementById(step.dataset.stepTarget);
             if (!target) return;
+            const settings = target.closest('details');
+            if (settings) settings.open = true;
             target.scrollIntoView({ behavior: 'smooth', block: 'center' });
             if (target.matches('input, select, button')) target.focus({ preventScroll: true });
         }));
@@ -2227,6 +2312,11 @@
         ['backhaulSdbCommonCapacity', 'backhaulSdbCommonCapacitySource', 'backhaulSdbEbandCapacity',
             'backhaulSdbEbandCapacitySource', 'backhaulSdbSystemLimit', 'backhaulSdbSystemLimitSource'].forEach(id =>
             $backhaul(id).addEventListener('input', () => { renderDesignGuidance(); renderDesignReport(); }));
+        ['backhaulBand', 'backhaulCs', 'backhaulChannel', 'backhaulEquipment', 'backhaulBoard', 'backhaulEbandOdu',
+            'backhaulModulation', 'backhaulRadioConfig', 'backhaulIfMode', 'backhaulNokiaMode']
+            .forEach(id => $backhaul(id).addEventListener('change', () => {
+                if (!autoApplyingDesign) designSelectionTouched = true;
+            }));
         $backhaul('backhaulBand').addEventListener('change', () => {
             $backhaul('backhaulChannel').value = '';
             renderDesignChannels();
@@ -2262,7 +2352,11 @@
                 $backhaul('backhaulScenario').dispatchEvent(new Event('change', { bubbles: true }));
             }
         }));
-        $backhaul('backhaulSoftwareLink').addEventListener('change', renderSoftwarePlan);
+        $backhaul('backhaulSoftwareLink').addEventListener('change', () => {
+            const settings = $backhaul('backhaulSoftwareSettings');
+            if ($backhaul('backhaulSoftwareLink').value && settings) settings.open = true;
+            renderSoftwarePlan();
+        });
         $backhaul('backhaulSoftwareRecommendation').addEventListener('click', applySoftwareRecommendation);
         $backhaul('backhaulSoftwareCs').addEventListener('change', () => renderSoftwareChannels(true));
         $backhaul('backhaulSoftwareChannel').addEventListener('change', renderUpgradeConfigs);
@@ -2274,6 +2368,10 @@
         $backhaul('backhaulRecommendations').addEventListener('click', event => {
             const button = event.target.closest('[data-backhaul-apply]');
             if (button) applyDistanceRecommendation(button);
+            if (event.target.closest('[data-backhaul-auto]')) {
+                designSelectionTouched = false;
+                renderDesignGuidance();
+            }
         });
         [
             'backhaulUpgradeRegion', 'backhaulUpgradeWilaya', 'backhaulUpgradeVendor',

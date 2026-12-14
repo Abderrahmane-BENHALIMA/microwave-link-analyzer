@@ -58,6 +58,33 @@ test('capacity-driven CS selection uses planning capacity rather than theoretica
     assert.equal(ENG.meetsPlanningCapacity({ aggregateTheoretical: 1000, planning: null }, 700), false);
 });
 
+test('TX-line loss uses exact company table values plus the fixed connector allowance', () => {
+    const estimate = ENG.estimateTxLineLoss({ frequencyGHz: 7, antennaDiameterM: 1.2, model: 'Other radio' });
+    assert.equal(estimate.status, 'complete');
+    assert.equal(estimate.connectorLossDb, 0.5);
+    assert.equal(estimate.antennaAttenuationDb, 0.4);
+    assert.equal(estimate.totalLossDb, 0.9);
+});
+
+test('XMC-5D variants and E-band use connector-only TX-line loss', () => {
+    for (const model of ['XMC-5D', 'XMC-5D Pro']) {
+        const estimate = ENG.estimateTxLineLoss({ frequencyGHz: 42, antennaDiameterM: 0.9, model });
+        assert.equal(estimate.status, 'connector-only');
+        assert.equal(estimate.totalLossDb, 0.5);
+    }
+    const eband = ENG.estimateTxLineLoss({ frequencyGHz: 80, antennaDiameterM: 0.3, model: 'Other radio' });
+    assert.equal(eband.status, 'connector-only');
+    assert.equal(eband.totalLossDb, 0.5);
+});
+
+test('TX-line loss does not interpolate missing frequency and antenna combinations', () => {
+    const estimate = ENG.estimateTxLineLoss({ frequencyGHz: 15, antennaDiameterM: 1.2, model: 'Other radio' });
+    assert.equal(estimate.status, 'incomplete');
+    assert.equal(estimate.connectorLossDb, 0.5);
+    assert.equal(estimate.antennaAttenuationDb, null);
+    assert.equal(estimate.totalLossDb, null);
+});
+
 test('protection, carrier aggregation and XPIC configurations are distinct', () => {
     assert.equal(ENG.carrierCountForConfig('1+1').carriers, 1);
     assert.equal(ENG.carrierCountForConfig('2+0').carriers, 2);

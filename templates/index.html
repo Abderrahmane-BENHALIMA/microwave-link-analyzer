@@ -12,7 +12,7 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js" integrity="sha384-wFIO1nJgUOP2XDesMi2Xqyej8+jLnzOfBrJbdvz7Pp+UI88xOiL08fKFupi2KqR0" crossorigin="anonymous"></script>
     <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT" crossorigin="anonymous"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css" integrity="sha384-qrALq7+6jBOZIQsNnT6xGkMDru64qD6uTlDra39xrt2SoXl4pO3FX6Roz/RpR/BS" crossorigin="anonymous">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v=59) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v=66) }}">
 </head>
 <body>
 <div class="startup-loading-overlay hidden" id="startupLoadingOverlay" role="status" aria-live="polite" aria-atomic="true" tabindex="-1">
@@ -81,15 +81,47 @@
             <button type="button" class="btn btn-outline" id="overviewResetBtn" title="Reset all filters">
                 <i class="fas fa-rotate-left"></i> Reset filters
             </button>
-            <button type="button" class="btn btn-outline toggle-upload-btn hidden" id="toggleUploadsBtn" title="Manage uploaded reports">
-                <i class="fas fa-cloud-arrow-up"></i> <span id="toggleUploadsLabel">Manage reports</span>
-            </button>
             <div class="system-status" id="systemStatus" role="status" aria-live="polite" tabindex="0"
                  title="No reports loaded yet — select reports to start the analysis.">
                 <span class="status-dot is-idle" id="statusDot"></span><span id="statusText">Awaiting reports</span>
             </div>
         </div>
     </section>
+    <details class="overview-readiness card" id="overviewReadiness" aria-labelledby="readinessTitle" open>
+        <summary class="readiness-summary">
+        <span class="readiness-heading">
+            <span class="readiness-title-block"><span class="eyebrow">WORKSPACE CHECK</span><span class="readiness-title" id="readinessTitle">Data readiness</span></span>
+            <span class="readiness-progress-wrap">
+                <span id="readinessSummary">0 / 2 core sources loaded</span>
+                <span class="readiness-progress" role="progressbar" aria-label="Core report readiness" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0">
+                    <span id="readinessProgress"></span>
+                </span>
+            </span>
+            <i class="fas fa-chevron-down readiness-chevron" aria-hidden="true"></i>
+        </span>
+        </summary>
+        <div class="readiness-content">
+        <p class="readiness-message" id="readinessMessage">Start with a Huawei MLR CSV or Nokia Link Table. Add a congestion report for capacity analysis; GNE data enables route tracing.</p>
+        <div class="readiness-actions"><button type="button" class="btn btn-primary" id="readinessManageReports"><i class="fas fa-cloud-arrow-up" aria-hidden="true"></i> Manage reports</button></div>
+        <div class="readiness-items">
+            <button type="button" class="readiness-item" id="readinessLinks" aria-label="Link inventory status. Open data and uploads.">
+                <span class="readiness-icon"><i class="fas fa-link" aria-hidden="true"></i></span>
+                <span class="readiness-copy"><strong>Link inventory</strong><small id="readinessLinksDetail">Huawei MLR or Nokia Link Table</small></span>
+                <span class="readiness-state" id="readinessLinksState">Needed</span>
+            </button>
+            <button type="button" class="readiness-item" id="readinessCongestion" aria-label="Congestion report status. Open data and uploads.">
+                <span class="readiness-icon"><i class="fas fa-chart-column" aria-hidden="true"></i></span>
+                <span class="readiness-copy"><strong>Capacity report</strong><small id="readinessCongestionDetail">Huawei or Nokia congestion workbook</small></span>
+                <span class="readiness-state" id="readinessCongestionState">Recommended</span>
+            </button>
+            <button type="button" class="readiness-item readiness-optional" id="readinessGne" aria-label="GNE inventory status. Optional. Open data and uploads.">
+                <span class="readiness-icon"><i class="fas fa-diagram-project" aria-hidden="true"></i></span>
+                <span class="readiness-copy"><strong>GNE inventory <em>Optional</em></strong><small id="readinessGneDetail">Enables route exploration</small></span>
+                <span class="readiness-state" id="readinessGneState">Optional</span>
+            </button>
+        </div>
+        </div>
+    </details>
         </section>
 
     <!-- Upload Zones Container -->
@@ -192,60 +224,73 @@
             <button type="button" class="backhaul-subtab" data-backhaul-subtab="hardware" role="tab"><i class="fas fa-screwdriver-wrench"></i> Hardware upgrade</button>
             <button type="button" class="backhaul-subtab" data-backhaul-subtab="software" role="tab"><i class="fas fa-sliders"></i> Software upgrade</button>
         </div>
-        <div class="backhaul-workflow-steps" aria-label="Planning workflow">
-            <div class="backhaul-workflow-step"><span class="backhaul-workflow-number">01</span><span><strong>Choose a planning task</strong><small>New link, hardware or software</small></span></div>
-            <div class="backhaul-workflow-step"><span class="backhaul-workflow-number">02</span><span><strong>Review data-backed options</strong><small>Inventory, OTA plan and equipment checks</small></span></div>
-            <div class="backhaul-workflow-step"><span class="backhaul-workflow-number">03</span><span><strong>Verify before deployment</strong><small>Vendor approval and Pathloss remain required</small></span></div>
-        </div>
         <div class="backhaul-subtab-panel" data-backhaul-subtab-panel="design">
         <div class="backhaul-planner-steps" aria-label="New link design steps">
             <button type="button" class="backhaul-planner-step is-current" data-backhaul-flow-step="design" data-step-target="backhaulDistance" aria-current="step">
-                <span class="backhaul-planner-number">01</span><span class="backhaul-planner-copy"><strong>Define the path</strong><small>Distance and traffic target</small><em class="backhaul-planner-state">Start here</em></span>
+                <span class="backhaul-planner-number">01</span><span class="backhaul-planner-copy"><strong>Define the path</strong><small>Distance &amp; traffic target</small><em class="backhaul-planner-state">Start here</em></span>
             </button>
             <button type="button" class="backhaul-planner-step" data-backhaul-flow-step="design" data-step-target="backhaulBand">
-                <span class="backhaul-planner-number">02</span><span class="backhaul-planner-copy"><strong>Choose radio settings</strong><small>Equipment, band and channel</small><em class="backhaul-planner-state">Next</em></span>
+                <span class="backhaul-planner-number">02</span><span class="backhaul-planner-copy"><strong>Choose radio settings</strong><small>Band, channel &amp; equipment</small><em class="backhaul-planner-state">Next</em></span>
             </button>
             <button type="button" class="backhaul-planner-step" data-backhaul-flow-step="design" data-step-target="backhaulReportSection">
-                <span class="backhaul-planner-number">03</span><span class="backhaul-planner-copy"><strong>Review the design</strong><small>Checks and Pathloss handover</small><em class="backhaul-planner-state">Pending</em></span>
+                <span class="backhaul-planner-number">03</span><span class="backhaul-planner-copy"><strong>Review &amp; handover</strong><small>Checks &amp; Pathloss summary</small><em class="backhaul-planner-state">Pending</em></span>
             </button>
         </div>
         <div class="backhaul-grid">
             <section class="card backhaul-card" id="backhaulLinkDesign">
-                <div class="backhaul-card-heading"><div><p class="eyebrow">NEW LINK / HARDWARE</p><h3>Link design</h3></div><i class="fas fa-tower-broadcast" aria-hidden="true"></i></div>
-                <div class="backhaul-fields">
-                    <label class="backhaul-field backhaul-distance-first"><span>Hop distance <small>start here · km</small></span><input id="backhaulDistance" type="number" min="0.1" step="0.1" placeholder="Enter the measured hop distance" required></label>
-                    <label class="backhaul-field"><span>Traffic class / site count</span><select id="backhaulTrafficClass"><option value="Terminal" selected>Terminal · 1 site · 450 Mbit/s</option><option value="Medium">Medium · 2–3 sites · 1 Gbit/s</option><option value="High">High · 5+ sites · 2–4 Gbit/s</option></select></label>
-                    <label class="backhaul-field backhaul-ac-field"><span>Opposite site <small>optional · frequency/CS check</small></span><input id="backhaulSiteB" placeholder="Choose the far-end site if known" autocomplete="off"><div class="backhaul-ac-list hidden" id="backhaulSiteBList" role="listbox"></div></label>
-                    <datalist id="backhaulSites"></datalist>
-                    <label class="backhaul-field"><span>Vendor <small>used to tailor equipment suggestions</small></span><select id="backhaulVendor"><option value="Huawei">Huawei</option><option value="Nokia">Nokia</option></select></label>
-                    <div class="backhaul-site-frequencies backhaul-site-priority" id="backhaulOppositeFrequencies" aria-live="polite">Enter the opposite site to inspect loaded frequencies and channel spacing before choosing a channel.</div>
-                    <div class="backhaul-distance-recommendations backhaul-recommendations-pending" id="backhaulRecommendations" aria-live="polite">
-                        <strong><i class="fas fa-ruler-horizontal"></i> Distance-first recommendation</strong>
-                        <span>Set distance and traffic first. Add the opposite site to check its loaded frequencies and channel spacing against the OTA candidates.</span>
+                <div class="backhaul-card-heading"><div><p class="eyebrow">NEW LINK DESIGN</p><h3>Link parameters</h3></div><i class="fas fa-tower-broadcast" aria-hidden="true"></i></div>
+
+                <div class="backhaul-form-section">
+                    <div class="backhaul-section-label"><span>1</span> Path &amp; traffic target</div>
+                    <div class="backhaul-fields">
+                        <label class="backhaul-field backhaul-distance-first"><span>Hop distance <small>km · start here</small></span><input id="backhaulDistance" type="number" min="0.1" step="0.1" placeholder="e.g. 6.5" required></label>
+                        <label class="backhaul-field"><span>Traffic class</span><select id="backhaulTrafficClass"><option value="Terminal" selected>Terminal · 1 site · 450 Mbit/s</option><option value="Medium">Medium · 2–3 sites · 1 Gbit/s</option><option value="High">High · 5+ sites · 2–4 Gbit/s</option></select></label>
+                        <label class="backhaul-field"><span>Capacity target <small>Mbit/s</small></span><input id="backhaulCapacity" type="number" min="1" step="50" value="450"></label>
+                        <label class="backhaul-field"><span>Vendor</span><select id="backhaulVendor"><option value="Huawei">Huawei</option><option value="Nokia">Nokia</option></select></label>
+                        <label class="backhaul-field backhaul-ac-field"><span>Site A <small>optional</small></span><input id="backhaulSiteA" placeholder="Near-end site" autocomplete="off"><div class="backhaul-ac-list hidden" id="backhaulSiteAList" role="listbox"></div></label>
+                        <label class="backhaul-field backhaul-ac-field"><span>Opposite site (Site B) <small>optional · CS check</small></span><input id="backhaulSiteB" placeholder="Far-end site" autocomplete="off"><div class="backhaul-ac-list hidden" id="backhaulSiteBList" role="listbox"></div></label>
+                        <datalist id="backhaulSites"></datalist>
+                        <label class="backhaul-field backhaul-check backhaul-field-span"><input id="backhaulFiveG" type="checkbox"><span>5G service on one or both sites</span></label>
                     </div>
-                    <label class="backhaul-field"><span>Design scenario</span><select id="backhaulScenario"><option value="new">New site/link — new antennas and equipment</option><option value="swap">Hardware upgrade — keep the same antennas</option><option value="link-upgrade">Hardware upgrade — new link / antenna work</option></select></label>
-                    <label class="backhaul-field"><span>Design mode</span><select id="backhaulDesignMode"><option value="conventional">Common-band microwave</option><option value="eband">E-band member only · not a standalone recommendation</option><option value="sdb">SDB · common band + E-band</option></select></label>
-                    <label class="backhaul-field"><span>Existing link <small>for hardware upgrades</small></span><select id="backhaulExistingLink"><option value="">Select a loaded link</option></select></label>
-                    <label class="backhaul-field backhaul-ac-field"><span>Site A</span><input id="backhaulSiteA" placeholder="Enter or select a site" autocomplete="off"><div class="backhaul-ac-list hidden" id="backhaulSiteAList" role="listbox"></div></label>
-                    <label class="backhaul-field"><span>Path role</span><select id="backhaulSiteRole"><option value="terminal">Terminal / end site</option><option value="aggregation">Aggregation / non-terminal</option></select></label>
-                    <label class="backhaul-field"><span>Capacity target (Mbit/s)</span><input id="backhaulCapacity" type="number" min="1" step="50" value="450"></label>
-                    <label class="backhaul-field backhaul-check"><input id="backhaulFiveG" type="checkbox"><span>One or both sites serve 5G</span></label>
-                    <label class="backhaul-field"><span>Radio / equipment family</span><select id="backhaulEquipment"></select></label>
-                    <label class="backhaul-field" id="backhaulBoardField"><span>Huawei board</span><select id="backhaulBoard"></select></label>
-                    <label class="backhaul-field hidden" id="backhaulEbandField"><span>E-band ODU</span><select id="backhaulEbandOdu"></select></label>
-                    <label class="backhaul-field"><span>Frequency band</span><select id="backhaulBand"><option value="">Loading OTA plan…</option></select></label>
-                    <label class="backhaul-field"><span>Channel spacing (MHz)</span><select id="backhaulCs"></select></label>
-                    <label class="backhaul-field"><span>Duplex channel</span><select id="backhaulChannel"></select></label>
-                    <label class="backhaul-field"><span>Planning modulation <small>capacity estimate input</small></span><select id="backhaulModulation"><option value="">Select modulation</option></select></label>
-                    <label class="backhaul-field"><span>Radio configuration</span><select id="backhaulRadioConfig"><option value="1+0">1+0 · single carrier</option><option value="1+1">1+1 · protected (no extra capacity)</option><option value="2+0">2+0 · two carriers</option><option value="XPIC">XPIC · dual polarization</option><option value="4+0">4+0 · four carriers</option><option value="CA">CA · carrier aggregation</option></select></label>
-                    <label class="backhaul-field" id="backhaulIfModeField"><span>IF-board operating mode <small>Huawei</small></span><select id="backhaulIfMode"><option value="">Auto / not specified</option><option value="IS8">IS8</option><option value="IS6">IS6</option><option value="IS3">IS3</option><option value="IS2">IS2</option></select></label>
-                    <label class="backhaul-field hidden" id="backhaulNokiaModeField"><span>Nokia operating mode <small>MPT-HQAM only</small></span><select id="backhaulNokiaMode"><option value="">Select operating mode</option></select></label>
-                    <label class="backhaul-field hidden" id="backhaulExistingDishField"><span>Existing antenna diameter (m)</span><select id="backhaulExistingDish"><option value="">Select current dish size</option></select></label>
+                    <div class="backhaul-site-frequencies backhaul-site-priority" id="backhaulOppositeFrequencies" aria-live="polite">Enter Opposite site (Site B) to check loaded frequencies and channel spacing.</div>
                 </div>
+
+                <div class="backhaul-distance-recommendations backhaul-recommendations-pending" id="backhaulRecommendations" aria-live="polite">
+                    <strong><i class="fas fa-ruler-horizontal"></i> Distance-first recommendation</strong>
+                    <span>Enter hop distance to rank suitable frequency bands and channel spacings.</span>
+                </div>
+
+                <div class="backhaul-form-section">
+                    <div class="backhaul-section-label"><span>2</span> Radio &amp; spectrum</div>
+                    <div class="backhaul-fields">
+                        <label class="backhaul-field"><span>Frequency band</span><select id="backhaulBand"><option value="">Loading OTA plan…</option></select></label>
+                        <label class="backhaul-field"><span>Channel spacing (MHz)</span><select id="backhaulCs"></select></label>
+                        <label class="backhaul-field"><span>Duplex channel</span><select id="backhaulChannel"></select></label>
+                        <label class="backhaul-field"><span>Radio / equipment family</span><select id="backhaulEquipment"></select></label>
+                        <label class="backhaul-field" id="backhaulBoardField"><span>Huawei board</span><select id="backhaulBoard"></select></label>
+                        <label class="backhaul-field hidden" id="backhaulEbandField"><span>E-band ODU</span><select id="backhaulEbandOdu"></select></label>
+                        <label class="backhaul-field"><span>Planning modulation</span><select id="backhaulModulation"><option value="">Select modulation</option></select></label>
+                        <label class="backhaul-field"><span>Radio configuration</span><select id="backhaulRadioConfig"><option value="1+0">1+0 · single carrier</option><option value="1+1">1+1 · protected (no extra capacity)</option><option value="2+0">2+0 · two carriers</option><option value="XPIC">XPIC · dual polarization</option><option value="4+0">4+0 · four carriers</option><option value="CA">CA · carrier aggregation</option></select></label>
+                    </div>
+                </div>
+
+                <details class="backhaul-advanced-settings" id="backhaulDesignAdvanced">
+                    <summary><i class="fas fa-sliders" aria-hidden="true"></i><span><strong>Advanced options &amp; scenario</strong><small>Design mode (SDB / E-band), scenario, path role &amp; operating mode</small></span></summary>
+                    <div class="backhaul-fields">
+                        <label class="backhaul-field"><span>Design scenario</span><select id="backhaulScenario"><option value="new">New site/link — new antennas and equipment</option><option value="swap">Hardware upgrade — keep the same antennas</option><option value="link-upgrade">Hardware upgrade — new link / antenna work</option></select></label>
+                        <label class="backhaul-field"><span>Design mode</span><select id="backhaulDesignMode"><option value="conventional">Common-band microwave</option><option value="eband">E-band member only · not standalone</option><option value="sdb">SDB · common band + E-band</option></select></label>
+                        <label class="backhaul-field"><span>Existing link <small>for upgrades</small></span><select id="backhaulExistingLink"><option value="">Select a loaded link</option></select></label>
+                        <label class="backhaul-field"><span>Path role</span><select id="backhaulSiteRole"><option value="terminal">Terminal / end site</option><option value="aggregation">Aggregation / non-terminal</option></select></label>
+                        <label class="backhaul-field" id="backhaulIfModeField"><span>IF-board operating mode <small>Huawei</small></span><select id="backhaulIfMode"><option value="">Auto / not specified</option><option value="IS8">IS8</option><option value="IS6">IS6</option><option value="IS3">IS3</option><option value="IS2">IS2</option></select></label>
+                        <label class="backhaul-field hidden" id="backhaulNokiaModeField"><span>Nokia operating mode <small>MPT-HQAM only</small></span><select id="backhaulNokiaMode"><option value="">Select operating mode</option></select></label>
+                        <label class="backhaul-field hidden" id="backhaulExistingDishField"><span>Existing antenna diameter (m)</span><select id="backhaulExistingDish"><option value="">Select current dish size</option></select></label>
+                    </div>
+                </details>
+
                 <div class="backhaul-inline-note" id="backhaulEquipmentNote"></div>
                 <section class="backhaul-sdb-panel hidden" id="backhaulSdbPanel" aria-live="polite">
                     <div class="backhaul-sdb-heading"><div><p class="eyebrow">DUAL-MEMBER LINK</p><h4>Super Dual Band (SDB)</h4></div><span>Common band + E-band</span></div>
-                    <p class="backhaul-sdb-intro">Use E-band as an additional capacity member, not as the only backhaul path. The common-band member provides the fallback when E-band is degraded or unavailable. Verify both member links, allocations, equipment and Pathloss budgets.</p>
+                    <p class="backhaul-sdb-intro">Pair E-band with a common-band fallback path. Verify both member links, allocations, equipment and Pathloss budgets.</p>
                     <div class="backhaul-sdb-fields">
                     <div class="backhaul-sdb-group"><h5>Member endpoints and equipment</h5><div class="backhaul-sdb-group-fields">
                     <label class="backhaul-field"><span>Common-band radio at Site A</span><select id="backhaulSdbCommonA"><option value="">Select equipment</option></select></label>
@@ -281,26 +326,37 @@
                     </div></div></div>
                     <div id="backhaulSdbSummary" class="backhaul-sdb-summary"></div>
                 </section>
-                <div id="backhaulEbandOnlyNotice" class="backhaul-alert backhaul-eband-only-notice hidden"><i class="fas fa-triangle-exclamation"></i><span>E-band has availability and weather-related stability risks. Do not use it as the only backhaul link. Pair it with a common-band member using SDB. <button type="button" class="btn btn-outline" id="backhaulSwitchToSdb">Plan common band + E-band in SDB</button></span></div>
-                <div class="backhaul-antenna-recommendation" id="backhaulAntennaRecommendation" aria-live="polite"><i class="fas fa-satellite-dish"></i><span>Select a frequency band and hop distance for the MW reference antenna guidance.</span></div>
+                <div id="backhaulEbandOnlyNotice" class="backhaul-alert backhaul-eband-only-notice hidden"><i class="fas fa-triangle-exclamation"></i><span>E-band has availability and weather-related stability risks. Pair it with a common-band member using SDB. <button type="button" class="btn btn-outline" id="backhaulSwitchToSdb">Switch to SDB</button></span></div>
+                <div class="backhaul-antenna-recommendation" id="backhaulAntennaRecommendation" aria-live="polite"><i class="fas fa-satellite-dish"></i><span>Select a frequency band and hop distance for antenna sizing guidance.</span></div>
                 <div class="backhaul-alerts" id="backhaulDesignAlerts" aria-live="polite"></div>
             </section>
 
             <aside class="card backhaul-card backhaul-guidance">
-                <div class="backhaul-card-heading"><div><p class="eyebrow">DESIGN CHECKS</p><h3>Capacity &amp; path notes</h3></div><i class="fas fa-list-check" aria-hidden="true"></i></div>
-                <div id="backhaulDesignSummary" class="backhaul-summary">Set a target capacity and select a band to see planning guidance.</div>
-                <div class="backhaul-capacity-disclaimer"><strong>Capacity is not a radio maximum.</strong> The supplied MW reference uses 450 Mbit/s, 1 Gbit/s, and 2 Gbit/s (or 4 Gbit/s with carrier aggregation) as traffic classes. Real throughput depends on channel width, modulation, XPIC/CA, software licences, availability target, and the link budget.</div>
-                <div class="backhaul-nokia-guide">
-                    <p class="eyebrow">NOKIA EQUIPMENT NOTES</p>
-                    <p><strong>MPT-HC / HLS / HQAM / MC</strong> and <strong>UBT-m / UBT-T</strong> are exposed as the Nokia radio families listed for this workflow. The loaded Nokia Link Table reports ODU type, frequency, channel spacing, modulation and radio capacity, but does not establish a universal family-to-capacity/compatibility matrix. Use the exact inventory configuration and Nokia-approved design data before selecting a swap.</p>
-                </div>
+                <div class="backhaul-card-heading"><div><p class="eyebrow">LIVE SUMMARY</p><h3>Design snapshot</h3></div><i class="fas fa-list-check" aria-hidden="true"></i></div>
+                <div id="backhaulDesignSummary" class="backhaul-summary">Set hop distance and target capacity to see live planning guidance.</div>
+                <details class="backhaul-notes-disclosure">
+                    <summary><i class="fas fa-circle-info" aria-hidden="true"></i> Reference notes &amp; assumptions</summary>
+                    <div class="backhaul-notes-body">
+                        <div class="backhaul-capacity-disclaimer"><strong>Traffic tiers vs. radio capacity:</strong> 450 Mbit/s, 1 Gbit/s, and 2–4 Gbit/s are planning tiers. Actual throughput depends on CS, modulation, XPIC/CA, licences, and Pathloss link budget.</div>
+                        <div class="backhaul-nokia-guide" id="backhaulNokiaGuide">
+                            <p class="eyebrow">NOKIA EQUIPMENT NOTES</p>
+                            <p><strong>MPT-HC / HLS / HQAM / MC</strong> and <strong>UBT-m / UBT-T</strong> are listed for this workflow. Verify exact ODU, mode, and capacity against Nokia-approved design data.</p>
+                        </div>
+                    </div>
+                </details>
             </aside>
         </div>
 
         <section class="card backhaul-card backhaul-report" id="backhaulReportSection">
-            <div class="backhaul-card-heading"><div><p class="eyebrow">ENGINEERING OUTPUT</p><h3>Design report &amp; Pathloss handover</h3></div><i class="fas fa-clipboard-check" aria-hidden="true"></i></div>
-            <div class="backhaul-report-status" id="backhaulValidationStatus"><span class="backhaul-status backhaul-status-grey">Insufficient information</span><span class="backhaul-status-note">Preliminary decision support only — all RF validation is performed in Pathloss.</span></div>
-            <div id="backhaulDesignReport" class="backhaul-report-body">Complete the link design fields to generate a preliminary engineering recommendation.</div>
+            <div class="backhaul-card-heading">
+                <div><p class="eyebrow">ENGINEERING OUTPUT</p><h3>Design report &amp; Pathloss handover</h3></div>
+                <div class="backhaul-report-actions">
+                    <button type="button" class="btn btn-outline backhaul-copy-report-btn" id="backhaulCopyPathlossBtn" title="Copy Pathloss handover summary"><i class="fas fa-copy" aria-hidden="true"></i> Copy Pathloss summary</button>
+                    <i class="fas fa-clipboard-check" aria-hidden="true"></i>
+                </div>
+            </div>
+            <div class="backhaul-report-status" id="backhaulValidationStatus"><span class="backhaul-status backhaul-status-grey">Insufficient information</span><span class="backhaul-status-note">Preliminary decision support only — validate RF link budget in Pathloss.</span></div>
+            <div id="backhaulDesignReport" class="backhaul-report-body">Complete the link parameters above to generate the engineering summary.</div>
         </section>
         </div>
 
@@ -328,7 +384,9 @@
                 <section class="backhaul-config-card backhaul-current-config"><div class="backhaul-config-title"><span class="backhaul-config-dot"></span><div><p class="eyebrow">CURRENT CONFIGURATION</p><h4 id="backhaulHwCurrentTitle">Select a link to inspect its reported hardware</h4></div></div><div id="backhaulHwCurrent" class="backhaul-config-details">Reported radio, board/ODU, band, duplex, CS, modulation, protection and capacity will appear here.</div></section>
                 <section class="backhaul-config-card backhaul-target-config"><div class="backhaul-config-title"><span class="backhaul-config-dot"></span><div><p class="eyebrow">PROPOSED HARDWARE</p><h4 id="backhaulHwTargetTitle">Adjust the fields below</h4><span id="backhaulHwTargetStatus" class="backhaul-status backhaul-status-grey">Awaiting link</span></div></div><div id="backhaulHwTarget" class="backhaul-config-details">Your proposed hardware changes will appear here.</div></section>
             </div>
-            <div class="backhaul-fields">
+            <details class="backhaul-advanced-settings" id="backhaulHardwareSettings">
+                <summary><i class="fas fa-sliders" aria-hidden="true"></i><span><strong>Configure proposed hardware</strong><small>Equipment, radio settings and antenna sizes</small></span></summary>
+                <div class="backhaul-fields">
                 <label class="backhaul-field"><span>Vendor</span><select id="backhaulHwVendor"><option value="Huawei">Huawei</option><option value="Nokia">Nokia</option></select></label>
                 <label class="backhaul-field"><span>Proposed radio / ODU <small>applied to both endpoints by this planner</small></span><select id="backhaulHwEquipment"></select></label>
                 <label class="backhaul-field" id="backhaulHwBoardField"><span>Huawei board</span><select id="backhaulHwBoard"></select></label>
@@ -341,7 +399,8 @@
                 <label class="backhaul-field"><span>Radio configuration</span><select id="backhaulHwRadioConfig"><option value="1+0">1+0 · single carrier</option><option value="1+1">1+1 · protected</option><option value="2+0">2+0 · two carriers</option><option value="XPIC">XPIC · dual polarization</option><option value="4+0">4+0 · four carriers</option><option value="CA">CA · carrier aggregation</option></select></label>
                 <label class="backhaul-field"><span>Antenna A diameter (m)</span><select id="backhaulHwDishA"></select></label>
                 <label class="backhaul-field"><span>Antenna B diameter (m)</span><select id="backhaulHwDishB"></select></label>
-            </div>
+                </div>
+            </details>
             <div class="backhaul-hw-actions"><button type="button" class="btn btn-outline" id="backhaulHwRestore" disabled><i class="fas fa-rotate-left" aria-hidden="true"></i> Use reported setup as a starting point</button><span>Restore values from the selected link at any time.</span></div>
             <div class="backhaul-inline-note" id="backhaulHwNote"></div>
             <div class="backhaul-alerts" id="backhaulHwAlerts" aria-live="polite"></div>
@@ -373,12 +432,17 @@
             </div>
             <div class="backhaul-fields backhaul-software-fields">
                 <label class="backhaul-field backhaul-upgrade-link"><span>Site / link to upgrade <span class="backhaul-software-band-chip" id="backhaulSoftwareBandChip"></span></span><select id="backhaulSoftwareLink"><option value="">Load a link inventory first</option></select></label>
+            </div>
+            <details class="backhaul-advanced-settings" id="backhaulSoftwareSettings">
+                <summary><i class="fas fa-sliders" aria-hidden="true"></i><span><strong>Upgrade settings &amp; traffic inputs</strong><small>Channel plan, modulation and measured demand</small></span></summary>
+                <div class="backhaul-fields backhaul-software-fields">
                 <label class="backhaul-field"><span>Channel spacing (MHz)</span><select id="backhaulSoftwareCs" disabled><option value="">Select a link</option></select></label>
                 <label class="backhaul-field"><span>Duplex channel</span><select id="backhaulSoftwareChannel" disabled><option value="">Select a channel spacing</option></select></label>
                 <label class="backhaul-field"><span>Modulation</span><select id="backhaulSoftwareMod" disabled><option value="">Select a link</option></select></label>
                 <label class="backhaul-field"><span>Observed busy-hour traffic demand (Mbit/s) <small>measured input; separate from radio capacity</small></span><input id="backhaulSoftwareDemand" type="number" min="0" step="1"></label>
                 <label class="backhaul-field"><span>Traffic measurement source / period</span><input id="backhaulSoftwareDemandSource" placeholder="Report, counter and measurement window"></label>
-            </div>
+                </div>
+            </details>
             <section id="backhaulSoftwareRecommendation" class="backhaul-software-recommendation hidden" aria-live="polite"></section>
             <div id="backhaulSoftwareOtaLayers" class="backhaul-ota-layers-container"></div>
             <div class="backhaul-alerts" id="backhaulSoftwareAlerts" aria-live="polite"></div>
@@ -393,8 +457,7 @@
 
     <div class="overview-empty card" id="overviewEmpty">
         <i class="fas fa-chart-line" aria-hidden="true"></i>
-        <div><strong>Your network overview is ready</strong><span>Upload link and congestion reports to see network health, frequency distribution, and capacity pressure.</span></div>
-        <button type="button" class="btn btn-primary" onclick="document.getElementById('uploadsTab').click()">Add reports</button>
+        <div><strong>Analytics will appear here</strong><span>Network health, spectrum mix, and capacity pressure populate when the core reports are loaded.</span></div>
     </div>
     <div class="overview-metrics" id="overviewMetrics">
     <!-- Stats -->
@@ -504,6 +567,8 @@
                 <i class="fas fa-search"></i>
                 <input type="text" id="searchInput" placeholder="Search by Link Name, Site Code, or NE Name..." />
             </div>
+            <details class="filter-disclosure" open>
+                <summary><i class="fas fa-sliders" aria-hidden="true"></i> More filters <span>Region, Wilaya, vendor, frequency, type, utilization and sorting</span></summary>
             <div class="filter-group">
                 <select id="regionFilter" title="Filter by region" aria-label="Filter by region">
                     <option value="">All Regions</option>
@@ -581,6 +646,7 @@
                 </select>
                 <button class="clear-btn" id="clearBtn" title="Clear all filters"><i class="fas fa-rotate-left"></i> Reset</button>
             </div>
+            </details>
         </div>
         <div class="filter-pills" id="filterPills"></div>
     </div>
@@ -621,9 +687,9 @@
 </div>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js" integrity="sha384-WyOxWvTyr1QaMPfiPJSv76iReVthorl5uWlFtZPyK0IEB0hGzo9y5Bp9mYanr8Bu" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H" crossorigin="anonymous"></script>
-<script src="{{ url_for('static', filename='js/app.js', v=56) }}"></script>
-<script src="{{ url_for('static', filename='js/backhaul_data.js', v=3) }}"></script>
-<script src="{{ url_for('static', filename='js/backhaul.js', v=13) }}"></script>
-<script src="{{ url_for('static', filename='js/link_table.js', v=11) }}"></script>
+<script src="{{ url_for('static', filename='js/app.js', v=60) }}"></script>
+<script src="{{ url_for('static', filename='js/backhaul_data.js', v=4) }}"></script>
+<script src="{{ url_for('static', filename='js/backhaul.js', v=19) }}"></script>
+<script src="{{ url_for('static', filename='js/link_table.js', v=12) }}"></script>
 </body>
 </html>
